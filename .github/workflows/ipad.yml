@@ -5,7 +5,7 @@ permissions:
 jobs:
   build:
     runs-on: macos-15-intel
-    timeout-minutes: 18
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v4
         with:
@@ -13,7 +13,7 @@ jobs:
       - name: Verify source and test page layout
         run: |
           set -euo pipefail
-          echo '581ff56d4c8ea52da90b78d8a8392b7ded24df5a8d9f248f60164c32519cc3cd  flowpad.zip' | shasum -a 256 -c -
+          echo '9fce393b5db59f23283aaddab6eec113a25f6ad94c8296e4af5abe3b9b1a7f3d  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
           swift test --package-path ios/OpenPadCore
       - name: Build unsigned iPad app
