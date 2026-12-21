@@ -1,0 +1,43 @@
+name: FlowPad vertical editor
+on: [push]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 18
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify source and test page layout
+        run: |
+          set -euo pipefail
+          echo 'd9b558ebf7587118761be4729c7b6064a470f16aed6d50a05aecec7fe9958d71  flowpad.zip' | shasum -a 256 -c -
+          unzip -qo flowpad.zip
+          swift test --package-path ios/OpenPadCore
+      - name: Build unsigned iPad app
+        run: |
+          set -euo pipefail
+          command -v xcodegen || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          cd ios
+          xcodegen generate
+          xcodebuild -project OpenPad.xcodeproj -scheme OpenPad -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DD" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= build 2>&1 | tee "$RUNNER_TEMP/result" | grep -E 'error:|warning:|BUILD (SUCCEEDED|FAILED)'
+          cd ..
+          mkdir Payload
+          ditto "$RUNNER_TEMP/DD/Build/Products/Release-iphoneos/FlowPad.app" Payload/FlowPad.app
+          cp LICENSE Payload/FlowPad.app/OpenPad-LICENSE.txt
+          lipo -archs Payload/FlowPad.app/FlowPad | grep arm64
+          zip -qry FlowPad.ipa Payload
+          shasum -a 256 FlowPad.ipa > checksum.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-ipad
+          path: |
+            FlowPad.ipa
+            checksum.txt
+            LICENSE
+          retention-days: 1
+          if-no-files-found: error
