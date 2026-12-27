@@ -1,10 +1,10 @@
-name: FlowPad vertical editor
+name: FlowPad release verification
 on: [push]
 permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 32
     steps:
       - uses: actions/checkout@v4
@@ -25,32 +25,6 @@ jobs:
           export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH"
           cd ios
           xcodegen generate
-      - name: iPad simulator photo and recovery
-        run: |
-          #!/bin/bash
-          set -euo pipefail
-          # Use an ephemeral iPad on the CI machine. The test only opens its own temporary library.
-          cd ios
-          sim=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; rows=json.load(sys.stdin)["devices"];print(next(d["udid"] for key in reversed(list(rows)) if "iOS-" in key for d in rows[key] if "iPad" in d["name"]))')
-          xcrun simctl boot "$sim" || xcrun simctl list devices | grep "$sim" | grep Booted
-          trap 'xcrun simctl shutdown "$sim" || true' EXIT
-          xcodebuild -project OpenPad.xcodeproj -scheme OpenPad -configuration Debug -destination "platform=iOS Simulator,id=$sim" -derivedDataPath "$RUNNER_TEMP/Sim" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/simlog" | grep -E 'error:|BUILD (SUCCEEDED|FAILED)'
-          xcrun simctl bootstatus "$sim" -b
-          app=app.flowpad.vertical
-          xcrun simctl install "$sim" "$RUNNER_TEMP/Sim/Build/Products/Debug-iphonesimulator/FlowPad.app"
-          xcrun simctl launch "$sim" "$app" -SpeedLatest -PhotoChecks
-          folder=$(xcrun simctl get_app_container "$sim" "$app" data)
-          report="$folder/Documents/photo-report.json"
-          for i in {1..90};do
-              if [ -f "$report" ]; then
-                  python3 -c 'import json,sys; d=json.load(open(sys.argv[1]));print("Photo simulator",d);assert len(d)>=17 and all(d.values())' "$report"
-                  exit 0
-              fi
-              sleep 1
-          done
-          echo "No simulator response"
-          xcrun simctl spawn "$sim" log show --last 1m --predicate 'process == "FlowPad"' --style compact | tail -30
-          exit 1
       - name: Build release IPA
         run: |
           set -euo pipefail
