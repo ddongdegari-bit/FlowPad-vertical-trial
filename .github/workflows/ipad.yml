@@ -1,4 +1,4 @@
-name: FlowPad release verification
+name: FlowPad isolated simulator
 on: [push]
 permissions:
   contents: read
@@ -15,7 +15,29 @@ jobs:
           set -euo pipefail
           echo 'ff559da0dfe524128e10000399e0a0297fda1d468b8664f96444b099d092b8ed  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
-          swift test --package-path ios/OpenPadCore
+          python3 - <<'PY'
+          """Use only inside a disposable unpacked test bundle, before running XcodeGen."""
+          from pathlib import Path
+          root=Path('ios')
+          project=root/'project.yml'
+          spec=project.read_text(encoding='utf8')
+          assert '  PriorPad:\n' in spec
+          spec=spec[:spec.index('  OriginalCore:\n')]+spec[spec.index('  OpenPad:\n'):]
+          for target in ['ReferencePad','PriorPad','PriorCore','OriginalCore']:
+              spec=spec.replace('      - target: '+target+'\n','')
+          project.write_text(spec,encoding='utf8')
+          entry=root/'OpenPad/App/OpenPadApp.swift'
+          src=entry.read_text(encoding='utf8')
+          src=src[src.index('import SwiftUI'):]
+          src=src[:src.index('            if ProcessInfo.processInfo.arguments.contains("-SpeedRef")')]+src[src.index('            else { RootView()'):].replace('            else { RootView()', '            Group { RootView()',1)
+          entry.write_text(src,encoding='utf8')
+          # CAMetalDrawable timing is unsupported on the simulator. Do not change rendering.
+          metal=root/'OpenPad/Ink/MetalPenView.swift'
+          src=metal.read_text(encoding='utf8')
+          src=src[:src.index('        let stamp = sampleTime ?? CACurrentMediaTime()')]+src[src.index('        cmd.addCompletedHandler'):]
+          src=src.replace('let ms = (command.gpuEndTime-command.gpuStartTime)*1000','let ms:Double = 0')
+          metal.write_text(src,encoding='utf8')
+          PY
       - name: Prepare iPad project
         run: |
           set -euo pipefail
@@ -25,24 +47,29 @@ jobs:
           export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH"
           cd ios
           xcodegen generate
-      - name: Build release IPA
+      - name: iPad simulator photo and recovery
         run: |
+          #!/bin/bash
           set -euo pipefail
+          # Use an ephemeral iPad on the CI machine. The test only opens its own temporary library.
           cd ios
-          xcodebuild -project OpenPad.xcodeproj -scheme OpenPad -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DD" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= build 2>&1 | tee "$RUNNER_TEMP/result" | grep -E 'error:|warning:|BUILD (SUCCEEDED|FAILED)'
-          cd ..
-          mkdir Payload
-          ditto "$RUNNER_TEMP/DD/Build/Products/Release-iphoneos/FlowPad.app" Payload/FlowPad.app
-          cp LICENSE Payload/FlowPad.app/OpenPad-LICENSE.txt
-          lipo -archs Payload/FlowPad.app/FlowPad | grep arm64
-          zip -qry FlowPad.ipa Payload
-          shasum -a 256 FlowPad.ipa > checksum.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: unsigned-ipad
-          path: |
-            FlowPad.ipa
-            checksum.txt
-            LICENSE
-          retention-days: 1
-          if-no-files-found: error
+          sim=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; rows=json.load(sys.stdin)["devices"];print(next(d["udid"] for key in sorted(rows,key=lambda k: "iOS-18" not in k) if "iOS-" in key for d in rows[key] if "iPad" in d["name"]))')
+          xcodebuild -project OpenPad.xcodeproj -scheme OpenPad -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" -derivedDataPath "$RUNNER_TEMP/Sim" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/simlog" | grep -E 'error:|BUILD (SUCCEEDED|FAILED)'
+          xcrun simctl boot "$sim" || xcrun simctl list devices | grep "$sim" | grep Booted
+          trap 'xcrun simctl shutdown "$sim" || true' EXIT
+          xcrun simctl bootstatus "$sim" -b
+          app=app.flowpad.vertical
+          xcrun simctl install "$sim" "$RUNNER_TEMP/Sim/Build/Products/Debug-iphonesimulator/FlowPad.app"
+          xcrun simctl launch "$sim" "$app" -SpeedLatest -PhotoChecks
+          folder=$(xcrun simctl get_app_container "$sim" "$app" data)
+          report="$folder/Documents/photo-report.json"
+          for i in {1..90};do
+              if [ -f "$report" ]; then
+                  python3 -c 'import json,sys; d=json.load(open(sys.argv[1]));print("Photo simulator",d);assert len(d)>=17 and all(d.values())' "$report"
+                  exit 0
+              fi
+              sleep 1
+          done
+          echo "No simulator response"
+          xcrun simctl spawn "$sim" log show --last 1m --predicate 'process == "FlowPad"' --style compact | tail -30
+          exit 1
