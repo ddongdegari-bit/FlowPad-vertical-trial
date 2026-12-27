@@ -13,7 +13,7 @@ jobs:
       - name: Verify source and test page layout
         run: |
           set -euo pipefail
-          echo '4537812637d0abca29d8fba6e4cf1f106c2a49301436dd339fe7f654a2363316  flowpad.zip' | shasum -a 256 -c -
+          echo '2069a147c7c203be3bf3ef2f300c815a28984fed341cb1dbdf880f04f0069a63  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
           swift test --package-path ios/OpenPadCore
       - name: Prepare iPad project
@@ -51,7 +51,11 @@ jobs:
           echo "No simulator response"
           xcrun simctl spawn "$sim" log show --last 1m --predicate 'process == "FlowPad"' --style compact | tail -30
           exit 1
-      - name: Build release IPA\n        run: |\n          set -euo pipefail\n          cd ios\n          xcodebuild -project OpenPad.xcodeproj -scheme OpenPad -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DD" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= build 2>&1 | tee "$RUNNER_TEMP/result" | grep -E 'error:|warning:|BUILD (SUCCEEDED|FAILED)'
+      - name: Build release IPA
+        run: |
+          set -euo pipefail
+          cd ios
+          xcodebuild -project OpenPad.xcodeproj -scheme OpenPad -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DD" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= build 2>&1 | tee "$RUNNER_TEMP/result" | grep -E 'error:|warning:|BUILD (SUCCEEDED|FAILED)'
           cd ..
           mkdir Payload
           ditto "$RUNNER_TEMP/DD/Build/Products/Release-iphoneos/FlowPad.app" Payload/FlowPad.app
