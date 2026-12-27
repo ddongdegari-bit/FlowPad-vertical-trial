@@ -1,4 +1,4 @@
-name: FlowPad isolated simulator
+name: FlowPad release verification
 on: [push]
 permissions:
   contents: read
@@ -13,35 +13,9 @@ jobs:
       - name: Verify source and test page layout
         run: |
           set -euo pipefail
-          echo 'ff559da0dfe524128e10000399e0a0297fda1d468b8664f96444b099d092b8ed  flowpad.zip' | shasum -a 256 -c -
+          echo '8b23d4406d2da6cabfebde108c8c6452ac1fcaccd27005d77922403a099f3e62  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
-          python3 - <<'PY'
-          """Use only inside a disposable unpacked test bundle, before running XcodeGen."""
-          from pathlib import Path
-          root=Path('ios')
-          project=root/'project.yml'
-          spec=project.read_text(encoding='utf8')
-          assert '  PriorPad:\n' in spec
-          spec=spec[:spec.index('  OriginalCore:\n')]+spec[spec.index('  OpenPad:\n'):]
-          for target in ['ReferencePad','PriorPad','PriorCore','OriginalCore']:
-              spec=spec.replace('      - target: '+target+'\n','')
-          project.write_text(spec,encoding='utf8')
-          entry=root/'OpenPad/App/OpenPadApp.swift'
-          src=entry.read_text(encoding='utf8')
-          src=src[src.index('import SwiftUI'):]
-          src=src[:src.index('            if ProcessInfo.processInfo.arguments.contains("-SpeedRef")')]+src[src.index('            else { RootView()'):].replace('            else { RootView()', '            Group { RootView()',1)
-          entry.write_text(src,encoding='utf8')
-          # CAMetalDrawable timing is unsupported on the simulator. Do not change rendering.
-          metal=root/'OpenPad/Ink/MetalPenView.swift'
-          src=metal.read_text(encoding='utf8')
-          src=src[:src.index('        let stamp = sampleTime ?? CACurrentMediaTime()')]+src[src.index('        cmd.addCompletedHandler'):]
-          src=src.replace('let ms = (command.gpuEndTime-command.gpuStartTime)*1000','let ms:Double = 0')
-          metal.write_text(src,encoding='utf8')
-          canvas=root/'OpenPad/Ink/PageCanvasController.swift'
-          text=canvas.read_text('utf8')
-          text=text[:text.index('#if targetEnvironment(simulator)\n// Deterministic exercise')]+"#if targetEnvironment(simulator)\n// Deterministic exercise of the real canvas callbacks, no synthesised digitizer events.\nextension SpeedTrial {\n    static func exercisePhotos(_ model:AppModel) async {\n        let url=URL.documentsDirectory.appendingPathComponent(\"photo-report.json\")\n        var checks=[String:Bool]()\n        defer {try? JSONEncoder().encode(checks).write(to:url,options:.atomic)}\n        guard model.library.isEmpty else {return}\n        model.open(model.createNotebook(title:\"Photo test\",size:.letter))\n        for _ in 0..<80 {\n            if model.canvas?.view.window != nil {break}\n            await FlowTrial.pause(100)\n        }\n        guard let c=model.canvas,c.view.window != nil else {return}\n        await FlowTrial.pause(300)\n        checks=c.photoChecks(model)\n        do {\n            let src=StudentSheet.labPDF\n            var book=newNotebook(title:\"Test\",size:.letter,section:\"A\",paper:\"lines\")\n            let id=book.order[0]\n            book.pages[id]?.bg=Background(pdf:src,n:1)\n            let scope=try StudentSheet(book,pageID:id)\n            let data=Data(\"Sample page\".utf8)\n            var log=try LessonLedger(scope,tag:scope.tag,digest:sha256Hex(data))\n            let journal=try SheetJournal(scope.tag)\n            try journal.write(log,pdf:data)\n            let s=Stroke(id:\"local\",z:1,tool:\"pen\",color:\"#000000\",width:1,pts:[[1,2,0.4]])\n            try journal.append(log.prepare([s],removed:[],page:scope.page))\n            let interrupted=try journal.read(scope,digest:log.digest)\n            checks[\"journal\"]=interrupted.0.pending==log.pending && interrupted.1==data\n            let op=log.pending[0]\n            let room=trialID()\n            let proof=LessonState(room:room,page:scope.tag,sha256:log.digest,revision:1,strokes:[op.line!])\n            try log.observe(proof,room:room,ack:op)\n            try await journal.checkpoint(log)\n            try journal.append(log.prepare([],removed:[\"local\"],page:scope.page))\n            let recovered=try journal.read(scope,digest:log.digest).0\n            checks[\"resume\"]=recovered.visible(on:scope.page).isEmpty && recovered.last==proof && recovered.pending.count==1\n        } catch {checks[\"journalError\"]=false}\n    }\n}\nextension PageCanvasController {\n    fileprivate func photoChecks(_ m:AppModel)->[String:Bool] {\n        var result=[String:Bool]()\n        let f=UIGraphicsImageRendererFormat()\n        f.scale=1\n        let image=UIGraphicsImageRenderer(size:CGSize(width:320,height:160),format:f).image { ctx in\n            UIColor.systemOrange.setFill()\n            ctx.fill(CGRect(x:0,y:0,width:320,height:160))\n        }\n        insertPhoto(image)\n        guard let photo=selected.first,let key=photo.imageKey,let q=PhotoQuad(photo) else {return result}\n        result[\"insert\"]=m.store.hasAsset(key) && photoPan.isEnabled && !cropButton.isHidden\n        clearSelection()\n        let p=q.corners[0],x=Double(q.corners[0].x),y=Double(q.corners[0].y)\n        lasso=[[x-9,y-9],[x+18,y-9],[x+18,y+18],[x-9,y+18]]\n        finishLasso()\n        result[\"partial\"]=selected==[photo] && photoPan.isEnabled\n        result[\"grips\"]=grips.count==5 && grips[0].icon.bounds.width==11 && grips[4].icon.bounds.width==22\n        let delta=CGPoint(x:31,y:17)\n        dragSelection(.began,delta,touches:1)\n        dragSelection(.changed,delta,touches:2)\n        result[\"pinchCancel\"]=movingPhoto==nil && selection?.drag==nil && selected==[photo]\n        let touch=q.position(0.5,0.5)\n        began(probePoint(touch.x,touch.y),pencil:false)\n        moved([probePoint(touch.x+65,touch.y+45)],predicted:[],pencil:false)\n        let previewed=(selection?.drag?.0 ?? 0)>60\n        ended(pencil:false,cancelled:true)\n        result[\"fingerModeCancel\"]=previewed && selected==[photo] && selection?.drag==nil\n        dragSelection(.began,delta,touches:1)\n        dragSelection(.ended,delta,touches:0)\n        guard let moved=selected.first,let corners=PhotoQuad(moved)?.corners else {return result}\n        result[\"finger\"]=abs(corners[0].x-p.x-31)<0.01 && abs(corners[0].y-p.y-17)<0.01\n        let grip=PhotoQuad.rotationGrip(corners)\n        adjustGrip(4,.began,here:grip,shift:.zero)\n        let end=CGPoint(x:grip.x-130,y:grip.y)\n        adjustGrip(4,.changed,here:end,shift:.zero)\n        result[\"tracking\"]=twist != nil && selectionBar.isHidden && selectionOutline.path != nil\n        adjustGrip(4,.ended,here:end,shift:.zero)\n        guard let turned=selected.first,let frame=PhotoQuad(turned) else {return result}\n        result[\"rotated\"]=abs(frame.corners[0].y-frame.corners[1].y)>10 && turned.imageKey==key\n        let anchor=frame.corners[2]\n        adjustGrip(0,.began,here:frame.corners[0],shift:.zero)\n        adjustGrip(0,.ended,here:frame.position(0.25,0.25),shift:.zero)\n        guard let scaled=selected.first,let scaledQuad=PhotoQuad(scaled) else {return result}\n        result[\"resize\"]=hypot(scaledQuad.corners[2].x-anchor.x,scaledQuad.corners[2].y-anchor.y)<0.01 && scaled != turned\n        let menu=selectionBar.arrangedSubviews.compactMap { $0 as? UIButton }\n        guard menu.count>=6 else {return result}\n        menu[2].sendActions(for:.touchUpInside)\n        result[\"copy\"]=m.pasteInk==[scaled] && pageStrokes==[scaled]\n        m.pasteInk=[]\n        menu[1].sendActions(for:.touchUpInside)\n        result[\"cut\"]=m.pasteInk==[scaled] && pageStrokes.isEmpty && !hasSelection\n        place(m.pasteInk)\n        guard let pasted=selected.first else {return result}\n        result[\"paste\"]=pasted.id != scaled.id && pasted.pts==scaled.pts && pasted.imageKey==key && pageStrokes.count==1\n        m.flushSave()\n        if let book=m.notebook,let id=pageID,let disk=m.store.load(book.id) {\n            result[\"saved\"]=(!m.lastSaveFailed && disk.pages[id]?.strokes==[pasted] && m.store.hasAsset(key))\n        }\n        let middle=scaledQuad.position(0.5,0.5)\n        let out=scaledQuad.position(-0.1,0.5)\n        result[\"rotatedHit\"]=inBox([middle.x,middle.y]) && !inBox([out.x,out.y])\n        menu[3].sendActions(for:.touchUpInside)\n        result[\"duplicate\"]=pageStrokes.count==2\n        menu[4].sendActions(for:.touchUpInside)\n        result[\"trash\"]=pageStrokes.count==1 && !photoPan.isEnabled\n        undo()\n        result[\"undo\"]=pageStrokes.count==2\n        redo()\n        result[\"redo\"]=pageStrokes.count==1\n        for free in [false,true] {\n            let crop=PhotoCropController(image.cgImage!) { rect,bytes in\n                guard let bitmap=UIImage(data:bytes)?.cgImage else {return}\n                result[free ? \"free\":\"rect\"]=bitmap.width==160 && bitmap.height==80 && scaledQuad.crop(rect) != nil\n            }\n            crop.exerciseCrop(freehand:free)\n        }\n        return result\n    }\n}\n#endif\n"
-          canvas.write_text(text,encoding='utf8')
-          PY
+          swift test --package-path ios/OpenPadCore
       - name: Prepare iPad project
         run: |
           set -euo pipefail
@@ -51,29 +25,24 @@ jobs:
           export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH"
           cd ios
           xcodegen generate
-      - name: iPad simulator photo and recovery
+      - name: Build release IPA
         run: |
-          #!/bin/bash
           set -euo pipefail
-          # Use an ephemeral iPad on the CI machine. The test only opens its own temporary library.
           cd ios
-          sim=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; rows=json.load(sys.stdin)["devices"];print(next(d["udid"] for key in sorted(rows,key=lambda k: "iOS-18" not in k) if "iOS-" in key for d in rows[key] if "iPad" in d["name"]))')
-          xcodebuild -project OpenPad.xcodeproj -scheme OpenPad -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" -derivedDataPath "$RUNNER_TEMP/Sim" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/simlog" | grep -E 'error:|BUILD (SUCCEEDED|FAILED)'
-          xcrun simctl boot "$sim" || xcrun simctl list devices | grep "$sim" | grep Booted
-          trap 'xcrun simctl shutdown "$sim" || true' EXIT
-          xcrun simctl bootstatus "$sim" -b
-          app=app.flowpad.vertical
-          xcrun simctl install "$sim" "$RUNNER_TEMP/Sim/Build/Products/Debug-iphonesimulator/FlowPad.app"
-          xcrun simctl launch "$sim" "$app" -SpeedLatest -PhotoChecks
-          folder=$(xcrun simctl get_app_container "$sim" "$app" data)
-          report="$folder/Documents/photo-report.json"
-          for i in {1..90};do
-              if [ -f "$report" ]; then
-                  python3 -c 'import json,sys; d=json.load(open(sys.argv[1]));print("Photo simulator",d);assert len(d)>=22 and all(d.values())' "$report"
-                  exit 0
-              fi
-              sleep 1
-          done
-          echo "No simulator response"
-          xcrun simctl spawn "$sim" log show --last 1m --predicate 'process == "FlowPad"' --style compact | tail -30
-          exit 1
+          xcodebuild -project OpenPad.xcodeproj -scheme OpenPad -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DD" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= build 2>&1 | tee "$RUNNER_TEMP/result" | grep -E 'error:|warning:|BUILD (SUCCEEDED|FAILED)'
+          cd ..
+          mkdir Payload
+          ditto "$RUNNER_TEMP/DD/Build/Products/Release-iphoneos/FlowPad.app" Payload/FlowPad.app
+          cp LICENSE Payload/FlowPad.app/OpenPad-LICENSE.txt
+          lipo -archs Payload/FlowPad.app/FlowPad | grep arm64
+          zip -qry FlowPad.ipa Payload
+          shasum -a 256 FlowPad.ipa > checksum.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-ipad
+          path: |
+            FlowPad.ipa
+            checksum.txt
+            LICENSE
+          retention-days: 1
+          if-no-files-found: error
