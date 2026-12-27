@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 32
     steps:
       - uses: actions/checkout@v4
@@ -13,7 +13,7 @@ jobs:
       - name: Verify source and test page layout
         run: |
           set -euo pipefail
-          echo '2069a147c7c203be3bf3ef2f300c815a28984fed341cb1dbdf880f04f0069a63  flowpad.zip' | shasum -a 256 -c -
+          echo 'ff559da0dfe524128e10000399e0a0297fda1d468b8664f96444b099d092b8ed  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
           swift test --package-path ios/OpenPadCore
       - name: Prepare iPad project
@@ -43,7 +43,7 @@ jobs:
           report="$folder/Documents/photo-report.json"
           for i in {1..90};do
               if [ -f "$report" ]; then
-                  python3 -c 'import json,sys; d=json.load(open(sys.argv[1]));print("Photo simulator",d);assert len(d)>=16 and all(d.values())' "$report"
+                  python3 -c 'import json,sys; d=json.load(open(sys.argv[1]));print("Photo simulator",d);assert len(d)>=17 and all(d.values())' "$report"
                   exit 0
               fi
               sleep 1
