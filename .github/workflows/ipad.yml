@@ -13,7 +13,7 @@ jobs:
       - name: Verify source and test page layout
         run: |
           set -euo pipefail
-          echo '146e1cc4ce6f92c7a49d958fb5f3292869458044df5e5153ddf64f689745597b  flowpad.zip' | shasum -a 256 -c -
+          echo '1c1875acb1778f57ffa1759230ebbd8ea2572c0a2953b84e94dcf5515023a855  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
           swift test --package-path ios/OpenPadCore
       - name: Build unsigned iPad app
