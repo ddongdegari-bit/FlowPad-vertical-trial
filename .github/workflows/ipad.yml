@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 32
     steps:
       - uses: actions/checkout@v4
@@ -42,3 +42,4 @@ jobs:
             LICENSE
           retention-days: 1
           if-no-files-found: error
+
