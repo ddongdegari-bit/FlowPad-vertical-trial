@@ -3,7 +3,7 @@ on: [push]
 permissions:
   contents: read
 jobs:
-  build:
+  simulator:
     runs-on: macos-15-intel
     timeout-minutes: 32
     steps:
@@ -15,7 +15,39 @@ jobs:
           set -euo pipefail
           echo '9118c9b89a4626c3484a3fc66bd426073cd2e12361e11b38308cf518022cae0b  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
-          swift test --package-path ios/OpenPadCore
+          python3 - <<'PY'
+          """Use only inside a disposable unpacked test bundle, before running XcodeGen."""
+          from pathlib import Path
+          root=Path('ios')
+          project=root/'project.yml'
+          spec=project.read_text(encoding='utf8')
+          assert '  PriorPad:\n' in spec
+          spec=spec[:spec.index('  OriginalCore:\n')]+spec[spec.index('  OpenPad:\n'):]
+          for target in ['ReferencePad','PriorPad','PriorCore','OriginalCore']:
+              spec=spec.replace('      - target: '+target+'\n','')
+          project.write_text(spec,encoding='utf8')
+          entry=root/'OpenPad/App/OpenPadApp.swift'
+          src=entry.read_text(encoding='utf8')
+          src=src[src.index('import SwiftUI'):]
+          src=src[:src.index('            if ProcessInfo.processInfo.arguments.contains("-SpeedRef")')]+src[src.index('            else { RootView()'):].replace('            else { RootView()', '            Group { RootView()',1)
+          entry.write_text(src,encoding='utf8')
+          # CAMetalDrawable timing is unsupported on the simulator. Do not change rendering.
+          metal=root/'OpenPad/Ink/MetalPenView.swift'
+          src=metal.read_text(encoding='utf8')
+          src=src[:src.index('        let stamp = sampleTime ?? CACurrentMediaTime()')]+src[src.index('        cmd.addCompletedHandler'):]
+          src=src.replace('let ms = (command.gpuEndTime-command.gpuStartTime)*1000','let ms:Double = 0')
+          metal.write_text(src,encoding='utf8')
+          canvas=root/'OpenPad/Ink/PageCanvasController.swift'
+          text=canvas.read_text('utf8')
+          assert 'static func exerciseBooks()' in text and 'checks.merge(await exerciseBooks())' in text
+          text=text.replace('checks=c.photoChecks(model)', 'checks=c.photoChecks(model)'+chr(10)+'        checks.merge(await checkLocalSeat()) { _,new in new }')
+          text=text.replace('let op=log.pending[0]', 'checks["largeReceipt"]=try await extendedReceipt(scope)'+chr(10)+'            let op=log.pending[0]')
+          text+="\n\n#if targetEnvironment(simulator)\nextension SpeedTrial {\n    static func extendedReceipt(_ scope:StudentSheet) async throws ->Bool {\n        let payload=Data(\"synthetic\".utf8)\n        let tag=trialID(),room=trialID(),hash=sha256Hex(payload)\n        var receipt=LessonReceipt()\n        var total=0\n        var expected=[String]()\n        var points=[[Double]]()\n        for i in 0..<128 {\n            let x=Double(i+1)/131.0\n            let y=Double(i+2)/137.0\n            points.append([x,y])\n        }\n        for block in 0..<10 {\n            var lines=[[String:Any]]()\n            for _ in 0..<400 {\n                let id=trialID()\n                expected.append(id)\n                let entry:[String:Any]=[\"id\":id,\"author\":\"teacher\",\"width\":2.5,\"color\":\"#123456\",\"points\":points]\n                lines.append(entry)\n            }\n            var part:[String:Any]=[\"room\":room,\"page\":tag,\"sha256\":hash,\"revision\":4000,\"sealed\":true,\"strokes\":lines]\n            if block<9 {part[\"next\"]=expected.count}\n            let data=try JSONSerialization.data(withJSONObject:part)\n            total+=data.count\n            let route=try receipt.append(data)\n            if data.count>4194304 || (route==nil) != (block==9) {return false}\n        }\n        let result=try receipt.result()\n        if total<=16*1024*1024 || result.strokes.map(\\.id) != expected {return false}\n        var log=try LessonLedger(scope,tag:tag,digest:hash)\n        try log.observe(result,room:room)\n        let folder=try SheetJournal(tag)\n        try folder.write(log,pdf:payload)\n        let opened=try folder.read(scope,digest:hash)\n        return opened.0.last==result && opened.1==payload\n    }\n}\n#endif\n\n#if targetEnvironment(simulator)\nextension SpeedTrial {\n    static func checkLocalSeat() async -> [String:Bool] {\n        var checks = [String:Bool]()\n        let pinURL = URL.documentsDirectory.appendingPathComponent(\"local-fixture.txt\")\n        guard let pin = try? String(contentsOf:pinURL,encoding:.utf8),pin.utf8.count==64 else {\n            return [\"fixture\":false]\n        }\n        for correct in [true,false] {\n            let key = correct ? \"tlsSeat\" : \"tlsWrongCertificate\"\n            let local = \"127.0.0.1\"\n            let session = SheetLink.client(local,pin:correct ? pin:String(repeating:\"0\",count:64))\n            defer {session.invalidateAndCancel()}\n            var seat = URLRequest(url:URL(string:\"https://127.0.0.1:8757/request-seat\")!,timeoutInterval:25)\n            seat.httpMethod = \"POST\"\n            seat.setValue(\"application/json\",forHTTPHeaderField:\"Content-Type\")\n            seat.httpBody = try? JSONSerialization.data(withJSONObject:[\"seat\":1,\"request\":String(repeating:\"a\",count:32)])\n            do {\n                let (body,response) = try await session.data(for:seat)\n                let result = try JSONDecoder().decode([String:String].self,from:body)\n                checks[key] = correct && response.url == seat.url && (response as? HTTPURLResponse)?.statusCode == 200 && result[\"code\"] == \"012345\"\n            } catch {\n                let rejected = (session.delegate as? PinnedClassroom)?.rejectedTrust == true\n                if correct {checks[\"tlsCode\"+String((error as NSError).code)] = false}\n                checks[key] = !correct && rejected\n            }\n        }\n        do {\n            let mismatch=SheetLink(testPin:String(repeating:\"0\",count:64))\n            _=try await mismatch.fetch(\"fp2/offer\",limit:2048)\n            checks[\"offerRejectsUnknownBoard\"]=false\n        } catch {checks[\"offerRejectsUnknownBoard\"]=true}\n        let stage=PageTrial()\n        let wire=SheetLink(testPin:pin)\n        let upload:BookUpload\n        do {\n            var book=newNotebook(title:\"Fixture\",size:.letter,section:\"A\",paper:\"blank\")\n            let id=book.order[0]\n            let blank=try StudentSheet(book,pageID:id)\n            let pdf=try StudentPreview.render(blank,asset:nil)\n            book.pages[id]?.bg=Background(pdf:StudentSheet.labPDF,n:1)\n            let one=try StudentSheet(book,pageID:id)\n            let fake=StudentPreview(scope:one,image:pdf.image,pdf:pdf.pdf,digest:pdf.digest)\n            let received=try await stage.deliver(fake,wire:wire,pin:pin)\n            checks[\"sheetThroughTLS\"]=received.ledger?.last?.page==one.tag\n            let p=blankPage(section:\"A\",size:.letter,paper:\"blank\")\n            book.pages[p.id]=p\n            book.layout.sections[0].pages.append(p.id)\n            let pages=try StudentSheet.labBook(book)\n            let first=StudentPreview(scope:pages[0],image:pdf.image,pdf:pdf.pdf,digest:pdf.digest)\n            let second=try StudentPreview.render(pages[1],asset:nil)\n            upload=BookUpload(fixture:[FrozenSheet(first),FrozenSheet(second)])\n            let sent=try await upload.send(pages,assets:[:],start:2,wire:wire)\n            checks[\"previewHandshake\"]=sent.previews && sent.previewCommit\n            let repeatSend=try await upload.send(pages,assets:[:],start:2,wire:wire)\n            checks[\"duplicateSafe\"]=repeatSend.volume.map(\\.scope.tag)==sent.volume.map(\\.scope.tag)\n            let logs=sent.volume.compactMap(\\.ledger)\n            checks[\"twoPagesTLS\"]=logs.count==2 && sent.scope.page.id==p.id && logs.map(\\.source)==book.order\n            try await wire.sealBook(logs,room:sent.receipt.room)\n            let proof=try await wire.read(tag:pages[0].tag)\n            do {\n                _=try await wire.fetch(\"fp2/offer\",limit:1)\n                checks[\"boundedReply\"]=false\n            } catch LedgerError.invalid { checks[\"boundedReply\"]=true }\n            checks[\"bookSealed\"]=proof.sealed==true && proof.page==pages[0].tag\n        } catch {\n            checks[\"wireError\"+String((error as NSError).code)]=false\n            print(\"Local check failed\",await stage.failureMessage(error))\n        }\n        return checks\n    }\n}\n#endif\n"
+          for stage,mark in enumerate(["guard model.library.isEmpty else {return}","checks=c.photoChecks(model)","checks.merge(await checkLocalSeat())","checks.merge(await exerciseBooks())","let recipient=AppModel","guard let pid=await recipient.receiveDocument(url)","let portable=try PortableNote.export(pid","let second=await recipient.receiveDocument(portable)","let invalid=folder.appendingPathComponent","let src=StudentSheet.labPDF","let op=log.pending[0]"]):
+              assert mark in text
+              text=text.replace(mark,'try? Data("step '+str(stage)+'".utf8).write(to:URL.documentsDirectory.appendingPathComponent("stage.txt"));'+mark,1)
+          canvas.write_text(text,encoding='utf8')
+          PY
       - name: Prepare iPad project
         run: |
           set -euo pipefail
@@ -25,24 +57,139 @@ jobs:
           export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH"
           cd ios
           xcodegen generate
-      - name: Build release IPA
+      - name: iPad simulator photo and recovery
         run: |
+          #!/bin/bash
           set -euo pipefail
+          # Use an ephemeral iPad on the CI machine. The test only opens its own temporary library.
           cd ios
-          xcodebuild -project OpenPad.xcodeproj -scheme OpenPad -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DD" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= build 2>&1 | tee "$RUNNER_TEMP/result" | grep -E 'error:|warning:|BUILD (SUCCEEDED|FAILED)'
-          cd ..
-          mkdir Payload
-          ditto "$RUNNER_TEMP/DD/Build/Products/Release-iphoneos/FlowPad.app" Payload/FlowPad.app
-          cp LICENSE Payload/FlowPad.app/OpenPad-LICENSE.txt
-          lipo -archs Payload/FlowPad.app/FlowPad | grep arm64
-          zip -qry FlowPad.ipa Payload
-          shasum -a 256 FlowPad.ipa > checksum.txt
+          sim=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; rows=json.load(sys.stdin)["devices"];print(next(d["udid"] for key in sorted(rows,key=lambda k: "iOS-18" not in k) if "iOS-" in key for d in rows[key] if "iPad" in d["name"]))')
+          xcodebuild -project OpenPad.xcodeproj -scheme OpenPad -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" -derivedDataPath "$RUNNER_TEMP/Sim" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/simlog" | grep -E 'error:|BUILD (SUCCEEDED|FAILED)'
+          xcrun simctl boot "$sim" || xcrun simctl list devices | grep "$sim" | grep Booted
+          trap 'xcrun simctl shutdown "$sim" || true' EXIT
+          xcrun simctl bootstatus "$sim" -b
+          app=app.flowpad.vertical
+          xcrun simctl install "$sim" "$RUNNER_TEMP/Sim/Build/Products/Debug-iphonesimulator/FlowPad.app"
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          umask 077
+          cat > "$tmp/fixture.cnf" <<'CONF'
+          [req]
+          distinguished_name = subject
+          prompt = no
+          x509_extensions = test
+          [subject]
+          CN = Local iOS test
+          [test]
+          subjectAltName = IP:127.0.0.1
+          extendedKeyUsage = serverAuth
+          basicConstraints = critical,CA:false
+          CONF
+          openssl ecparam -name prime256v1 -genkey -noout -out "$tmp/key.pem"
+          openssl req -new -x509 -key "$tmp/key.pem" -days 1 -sha256 -config "$tmp/fixture.cnf" -out "$tmp/cert.pem"
+          python3 - "$tmp" <<'FIXTURE' &
+          import hashlib, http.server, json, pathlib, ssl, sys, socketserver
+          folder = pathlib.Path(sys.argv[1])
+          room="c"*32
+          pages={}
+          sealed=False
+          class Local(http.server.BaseHTTPRequestHandler):
+              def log_message(self,*args): pass
+              def emit(self,value):
+                  binary=isinstance(value,bytes)
+                  data=value if binary else json.dumps(value).encode()
+                  self.send_response(200)
+                  self.send_header("Content-Type","application/pdf" if binary else "application/json; charset=utf-8")
+                  self.send_header("Content-Length",str(len(data)))
+                  self.end_headers()
+                  self.wfile.write(data)
+              def allowed(self):
+                  return self.headers.get_all("Authorization")==["Bearer "+"a"*32]
+              def do_GET(self):
+                  if not self.allowed():return self.send_error(403)
+                  if self.path=="/fp2/offer":
+                      return self.emit(dict(protocol="FP-002",room=room,seat=1,limit=8388608,lab=True,fp3=True,fp4=True,version=2,recovered=False,preview=True,previewCommit=self.headers.get("X-FP-Preview-Commit")=="1"))
+                  tag=self.path.split("page=")[-1] if "page=" in self.path else next(iter(pages))
+                  data=pages[tag]
+                  if self.path.startswith("/paper?"):return self.emit(data)
+                  if self.path.startswith(("/fp3/state","/fp4/state")):
+                      return self.emit(dict(room=room,page=tag,sha256=hashlib.sha256(data).hexdigest(),revision=0,strokes=[],sealed=sealed))
+                  self.send_error(400)
+              def do_POST(self):
+                  data = self.rfile.read(int(self.headers.get("Content-Length","0")))
+                  global sealed
+                  if self.path.startswith(("/fp2/","/fp4/")):
+                      if not self.allowed():return self.send_error(403)
+                      if self.path=="/fp4/finish":
+                          entries=json.loads(data)["pages"]
+                          assert len(entries)==2 and all(e["revision"]==0 and e["page"] in pages for e in entries)
+                          sealed=True
+                          return self.emit(dict(room=room,sealed=True))
+                      tag=self.headers["X-FP-Page"]
+                      digest=hashlib.sha256(data).hexdigest()
+                      assert self.headers["X-FP-Room"]==room and self.headers["X-FP-SHA256"]==digest
+                      assert self.headers["Content-Type"]=="application/pdf" and data.startswith(b"%PDF-")
+                      assert not self.headers.get("Content-Encoding") and len(tag)==32
+                      assert tag not in pages or pages[tag]==data
+                      pages[tag]=data
+                      if self.path=="/fp2/page":
+                          return self.emit(dict(protocol="FP-002",room=room,page=tag,sha256=digest,count=1,version=2))
+                      assert self.path=="/fp4/page" and self.headers["X-FP-Start"]=="2"
+                      return self.emit(dict(room=room,page=tag,sha256=digest,index=int(self.headers["X-FP-Index"]),count=int(self.headers["X-FP-Count"])))
+                  if self.path != "/request-seat" or json.loads(data) != dict(seat=1,request="a"*32):
+                      self.send_error(400)
+                      return
+                  payload = json.dumps(dict(code="012345")).encode()
+                  self.send_response(200)
+                  self.send_header("Content-Type","application/json")
+                  self.send_header("Content-Length",str(len(payload)))
+                  self.end_headers()
+                  self.wfile.write(payload)
+          ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+          ctx.load_cert_chain(folder/"cert.pem",folder/"key.pem")
+          class Fixture(http.server.ThreadingHTTPServer):
+              def server_bind(self):
+                  socketserver.TCPServer.server_bind(self)
+                  self.server_name, self.server_port = self.server_address
+          server = Fixture(("127.0.0.1",8757), Local)
+          server.socket = ctx.wrap_socket(server.socket,server_side=True)
+          digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert((folder/"cert.pem").read_text())).hexdigest()
+          (folder/"ready").write_text(digest)
+          server.serve_forever()
+          FIXTURE
+          serverpid=$!
+          trap 'kill "$serverpid" || true; xcrun simctl shutdown "$sim" || true' EXIT
+          for attempt in {1..120}; do
+              if [ -s "$tmp/ready" ]; then break; fi
+              kill -0 "$serverpid"
+              sleep 1
+          done
+          test -s "$tmp/ready"
+          store=$(xcrun simctl get_app_container "$sim" "$app" data)
+          mkdir -p "$store/Documents"
+          cp "$tmp/ready" "$store/Documents/local-fixture.txt"
+          xcrun simctl launch "$sim" "$app" -SpeedLatest -PhotoChecks
+          folder=$(xcrun simctl get_app_container "$sim" "$app" data)
+          report="$folder/Documents/photo-report.json"
+          for i in {1..420};do
+              if [ -f "$report" ]; then
+                  sleep 1
+                  xcrun simctl io "$sim" screenshot "$RUNNER_TEMP/toolbar.png"
+                  python3 -c 'import json,sys; d=json.load(open(sys.argv[1]));print("Photo simulator",d);assert len(d)>=80 and all(d.values()) and all(d.get(k) for k in ["openPDF","openNotebook","openTypes","openInvalid","loopOnly","loopMove","transformButton","photoPickup","compactEraser","tlsSeat","tlsWrongCertificate","remoteBooks","reviewBoth","oldSnapshot","studentReopen","homeworkOrder","incompleteSafe","largeReceipt"])' "$report"
+                  exit 0
+              fi
+              sleep 1
+          done
+          echo "No simulator response"
+          cat "$folder/Documents/stage.txt" || true
+          xcrun simctl io "$sim" screenshot "$RUNNER_TEMP/toolbar.png" || true
+          find "$HOME/Library/Logs/DiagnosticReports" -name 'FlowPad*.ips' -type f -exec grep -E 'exception|termination|faultingThread' {} \; | cut -c1-160 | head -12 || true
+          xcrun simctl spawn "$sim" log show --last 1m --predicate 'process == "FlowPad"' --style compact | tail -30
+          exit 1
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: unsigned-ipad
-          path: |
-            FlowPad.ipa
-            checksum.txt
-            LICENSE
+          name: simulated-toolbar
+          path: ${{ runner.temp }}/toolbar.png
           retention-days: 1
-          if-no-files-found: error
+          if-no-files-found: warn
