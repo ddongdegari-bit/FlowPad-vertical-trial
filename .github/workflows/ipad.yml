@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 32
     steps:
       - uses: actions/checkout@v4
@@ -13,7 +13,7 @@ jobs:
       - name: Verify source and test page layout
         run: |
           set -euo pipefail
-          echo '88b5a034f36c659e8bf3eca6ebc467047267d636dae5f52860574468b99c2d89  flowpad.zip' | shasum -a 256 -c -
+          echo '081d2cc9df94069753bee1d9df7f9e60d7628e6dfc26b19fb153974c29e46699  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
           swift test --package-path ios/OpenPadCore
       - name: Prepare iPad project
@@ -47,7 +47,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
   simulator:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 32
     steps:
       - uses: actions/checkout@v4
@@ -56,7 +56,7 @@ jobs:
       - name: Verify source and test page layout
         run: |
           set -euo pipefail
-          echo '88b5a034f36c659e8bf3eca6ebc467047267d636dae5f52860574468b99c2d89  flowpad.zip' | shasum -a 256 -c -
+          echo '081d2cc9df94069753bee1d9df7f9e60d7628e6dfc26b19fb153974c29e46699  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
           python3 - <<'PY'
           """Use only inside a disposable unpacked test bundle, before running XcodeGen."""
