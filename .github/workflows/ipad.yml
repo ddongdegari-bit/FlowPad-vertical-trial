@@ -13,7 +13,7 @@ jobs:
       - name: Verify source and test page layout
         run: |
           set -euo pipefail
-          echo '208c6abbf86d39ca760d4d139f9926e5bf985e3246a0070253ef3b23cde99a4d  flowpad.zip' | shasum -a 256 -c -
+          echo 'c9e02a012a0e873dfa805cfd1ed931e0f603ffc972404054965953c1dac18559  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
           swift test --package-path ios/OpenPadCore
       - name: Prepare iPad project
@@ -56,7 +56,7 @@ jobs:
       - name: Verify source and test page layout
         run: |
           set -euo pipefail
-          echo '208c6abbf86d39ca760d4d139f9926e5bf985e3246a0070253ef3b23cde99a4d  flowpad.zip' | shasum -a 256 -c -
+          echo 'c9e02a012a0e873dfa805cfd1ed931e0f603ffc972404054965953c1dac18559  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
           python3 - <<'PY'
           """Use only inside a disposable unpacked test bundle, before running XcodeGen."""
@@ -215,7 +215,7 @@ jobs:
               if [ -f "$report" ]; then
                   sleep 1
                   xcrun simctl io "$sim" screenshot "$RUNNER_TEMP/toolbar.png"
-                  python3 -c 'import json,sys; d=json.load(open(sys.argv[1]));print("Photo simulator",d);assert len(d)>=71 and all(d.values()) and all(d.get(k) for k in ["tlsSeat","tlsWrongCertificate","remoteBooks","reviewBoth","oldSnapshot","studentReopen","homeworkOrder","incompleteSafe","largeReceipt"])' "$report"
+                  python3 -c 'import json,sys; d=json.load(open(sys.argv[1]));print("Photo simulator",d);assert len(d)>=73 and all(d.values()) and all(d.get(k) for k in ["photoPickup","compactEraser","tlsSeat","tlsWrongCertificate","remoteBooks","reviewBoth","oldSnapshot","studentReopen","homeworkOrder","incompleteSafe","largeReceipt"])' "$report"
                   exit 0
               fi
               sleep 1
