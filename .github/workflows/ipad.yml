@@ -13,7 +13,7 @@ jobs:
       - name: Verify source and test page layout
         run: |
           set -euo pipefail
-          echo '081d2cc9df94069753bee1d9df7f9e60d7628e6dfc26b19fb153974c29e46699  flowpad.zip' | shasum -a 256 -c -
+          echo 'e26687133bf49fd7282b757a106c78012bdc9b41d00e08eb2e43b21032a4c5ff  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
           swift test --package-path ios/OpenPadCore
       - name: Prepare iPad project
@@ -56,7 +56,7 @@ jobs:
       - name: Verify source and test page layout
         run: |
           set -euo pipefail
-          echo '081d2cc9df94069753bee1d9df7f9e60d7628e6dfc26b19fb153974c29e46699  flowpad.zip' | shasum -a 256 -c -
+          echo 'e26687133bf49fd7282b757a106c78012bdc9b41d00e08eb2e43b21032a4c5ff  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
           python3 - <<'PY'
           """Use only inside a disposable unpacked test bundle, before running XcodeGen."""
