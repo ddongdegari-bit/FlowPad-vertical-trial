@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 32
     steps:
       - uses: actions/checkout@v4
@@ -82,7 +82,7 @@ jobs:
           openssl ecparam -name prime256v1 -genkey -noout -out "$tmp/key.pem"
           openssl req -new -x509 -key "$tmp/key.pem" -days 1 -sha256 -config "$tmp/fixture.cnf" -out "$tmp/cert.pem"
           python3 - "$tmp" <<'FIXTURE' &
-          import hashlib, http.server, json, pathlib, ssl, sys
+          import hashlib, http.server, json, pathlib, ssl, sys, socketserver
           folder = pathlib.Path(sys.argv[1])
           class Local(http.server.BaseHTTPRequestHandler):
               def do_POST(self):
@@ -98,7 +98,11 @@ jobs:
                   self.wfile.write(payload)
           ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
           ctx.load_cert_chain(folder/"cert.pem",folder/"key.pem")
-          server = http.server.ThreadingHTTPServer(("127.0.0.1",8757), Local)
+          class Fixture(http.server.ThreadingHTTPServer):
+              def server_bind(self):
+                  socketserver.TCPServer.server_bind(self)
+                  self.server_name, self.server_port = self.server_address
+          server = Fixture(("127.0.0.1",8757), Local)
           server.socket = ctx.wrap_socket(server.socket,server_side=True)
           digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert((folder/"cert.pem").read_text())).hexdigest()
           (folder/"ready").write_text(digest)
@@ -106,10 +110,12 @@ jobs:
           FIXTURE
           serverpid=$!
           trap 'kill "$serverpid" || true; xcrun simctl shutdown "$sim" || true' EXIT
-          for attempt in {1..10}; do
+          for attempt in {1..120}; do
               if [ -s "$tmp/ready" ]; then break; fi
+              kill -0 "$serverpid"
               sleep 1
           done
+          test -s "$tmp/ready"
           store=$(xcrun simctl get_app_container "$sim" "$app" data)
           mkdir -p "$store/Documents"
           cp "$tmp/ready" "$store/Documents/local-fixture.txt"
