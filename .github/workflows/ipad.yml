@@ -4,8 +4,8 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15
-    timeout-minutes: 32
+    runs-on: macos-15-intel
+    timeout-minutes: 48
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,18 +46,13 @@ jobs:
             LICENSE
           retention-days: 1
           if-no-files-found: error
-  simulator:
-    runs-on: macos-15
-    timeout-minutes: 32
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Verify source and test page layout
+      - name: Prepare isolated simulation copy
         run: |
           set -euo pipefail
           echo 'd66abf83da108a6cec7c9306fa83b780ad44cbc2e5b4d213b71b57bfb0781605  flowpad.zip' | shasum -a 256 -c -
-          unzip -qo flowpad.zip
+          mkdir fp-simulation
+          unzip -qo flowpad.zip -d fp-simulation
+          cd fp-simulation
           python3 - <<'PY'
           """Use only inside a disposable unpacked test bundle, before running XcodeGen."""
           from pathlib import Path
@@ -97,14 +92,14 @@ jobs:
           echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 -c -
           unzip -qo xcodegen.zip -d "$RUNNER_TEMP"
           export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH"
-          cd ios
+          cd fp-simulation/ios
           xcodegen generate
       - name: iPad simulator photo and recovery
         run: |
           #!/bin/bash
           set -euo pipefail
           # Use an ephemeral iPad on the CI machine. The test only opens its own temporary library.
-          cd ios
+          cd fp-simulation/ios
           sim=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; rows=json.load(sys.stdin)["devices"];print(next(d["udid"] for key in sorted(rows,key=lambda k: "iOS-18" not in k) if "iOS-" in key for d in rows[key] if "iPad" in d["name"]))')
           xcodebuild -project OpenPad.xcodeproj -scheme OpenPad -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" -derivedDataPath "$RUNNER_TEMP/Sim" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/simlog" | grep -E 'error:|BUILD (SUCCEEDED|FAILED)'
           xcrun simctl boot "$sim" || xcrun simctl list devices | grep "$sim" | grep Booted
@@ -231,19 +226,23 @@ jobs:
           store=$(xcrun simctl get_app_container "$sim" "$app" data)
           mkdir -p "$store/Documents"
           cp "$tmp/ready" "$store/Documents/local-fixture.txt"
-          xcrun simctl launch "$sim" "$app" -SpeedLatest -PhotoChecks
+          df -h "$RUNNER_TEMP"
+          xcrun simctl launch --stdout="$tmp/trial.out" --stderr="$tmp/trial.err" "$sim" "$app" -SpeedLatest -PhotoChecks
           folder=$(xcrun simctl get_app_container "$sim" "$app" data)
           report="$folder/Documents/photo-report.json"
           for i in {1..360};do
               if [ -f "$report" ]; then
                   sleep 1
                   xcrun simctl io "$sim" screenshot "$RUNNER_TEMP/toolbar.png"
+                  grep -E "^Local check failed" "$tmp/trial.out" || true
                   python3 -c 'import json,sys; d=json.load(open(sys.argv[1]));print("Photo simulator",d);assert len(d)>=88 and all(d.values()) and all(d.get(k) for k in ["shapeHold","shapeSelect","shapeHeldDrag","shapeSwitch","shapeVertex","shapeStretch","shapeUndo","windowOffer","windowMarked","windowNext","windowOldDenied","windowReturn","largeEraser","smallEraser","rememberEraser","resetEraser","studentStarts","teacherStarts","onceOnly","pinnedSource","openPDF","openNotebook","openTypes","openInvalid","loopOnly","loopMove","transformButton","photoPickup","compactEraser","tlsSeat","tlsWrongCertificate","remoteBooks","reviewBoth","oldSnapshot","studentReopen","homeworkOrder","incompleteSafe","largeReceipt"])' "$report"
                   exit 0
               fi
               sleep 1
           done
           echo "No simulator response"
+          df -h "$RUNNER_TEMP"
+          grep -E "(error|Error|fatal|No space|assertion)" "$tmp/trial.err" | cut -c1-145 | tail -8 || true
           xcrun simctl spawn "$sim" log show --last 1m --predicate 'process == "FlowPad"' --style compact | tail -30
           exit 1
       - uses: actions/upload-artifact@v4
