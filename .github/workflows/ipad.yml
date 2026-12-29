@@ -1,4 +1,4 @@
-name: FlowPad release verification
+name: FlowPad 0.1.25 isolated shared editing checks
 on: [push]
 permissions:
   contents: read
@@ -13,9 +13,10 @@ jobs:
       - name: Verify source and test page layout
         run: |
           set -euo pipefail
-          echo 'd66abf83da108a6cec7c9306fa83b780ad44cbc2e5b4d213b71b57bfb0781605  flowpad.zip' | shasum -a 256 -c -
+          echo '3590437b06450942d82d53061dba63b9021ff369db13c17a918d9b95a4ae18ee  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
-          swift test --package-path ios/OpenPadCore
+          swift test -c release --package-path ios/OpenPadCore
+          swift test -c release --package-path baseline/OpenPadCore --filter testSyntheticCosts
       - name: Prepare iPad project
         run: |
           set -euo pipefail
@@ -25,31 +26,10 @@ jobs:
           export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH"
           cd ios
           xcodegen generate
-      - name: Build release IPA
-        run: |
-          set -euo pipefail
-          cd ios
-          xcodebuild -project OpenPad.xcodeproj -scheme OpenPad -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DD" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= build 2>&1 | tee "$RUNNER_TEMP/result" | grep -E 'error:|warning:|BUILD (SUCCEEDED|FAILED)'
-          cd ..
-          mkdir Payload
-          ditto "$RUNNER_TEMP/DD/Build/Products/Release-iphoneos/FlowPad.app" Payload/FlowPad.app
-          cp LICENSE Payload/FlowPad.app/OpenPad-LICENSE.txt
-          lipo -archs Payload/FlowPad.app/FlowPad | grep arm64
-          zip -qry FlowPad.ipa Payload
-          shasum -a 256 FlowPad.ipa > checksum.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: unsigned-ipad
-          path: |
-            FlowPad.ipa
-            checksum.txt
-            LICENSE
-          retention-days: 1
-          if-no-files-found: error
       - name: Prepare isolated simulation copy
         run: |
           set -euo pipefail
-          echo 'd66abf83da108a6cec7c9306fa83b780ad44cbc2e5b4d213b71b57bfb0781605  flowpad.zip' | shasum -a 256 -c -
+          echo '3590437b06450942d82d53061dba63b9021ff369db13c17a918d9b95a4ae18ee  flowpad.zip' | shasum -a 256 -c -
           mkdir fp-simulation
           unzip -qo flowpad.zip -d fp-simulation
           cd fp-simulation
