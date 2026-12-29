@@ -13,7 +13,7 @@ jobs:
       - name: Verify source and test page layout
         run: |
           set -euo pipefail
-          echo 'c5303b24efaee1a12f03cd7504a1de38c96dff9ff22b9f200eb9c7158c8c6f9c  flowpad.zip' | shasum -a 256 -c -
+          echo 'bd196dc03359d09650a8fb52836ab3aaa6899b97e84e68b46b9f3d2ad0990363  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
           swift test -c release --package-path ios/OpenPadCore
 
@@ -26,10 +26,31 @@ jobs:
           export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH"
           cd ios
           xcodegen generate
+      - name: Build release IPA
+        run: |
+          set -euo pipefail
+          cd ios
+          xcodebuild -project OpenPad.xcodeproj -scheme OpenPad -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DD" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= build 2>&1 | tee "$RUNNER_TEMP/result" | grep -E 'error:|warning:|BUILD (SUCCEEDED|FAILED)'
+          cd ..
+          mkdir Payload
+          ditto "$RUNNER_TEMP/DD/Build/Products/Release-iphoneos/FlowPad.app" Payload/FlowPad.app
+          cp LICENSE Payload/FlowPad.app/OpenPad-LICENSE.txt
+          lipo -archs Payload/FlowPad.app/FlowPad | grep arm64
+          zip -qry FlowPad.ipa Payload
+          shasum -a 256 FlowPad.ipa > checksum.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-ipad
+          path: |
+            FlowPad.ipa
+            checksum.txt
+            LICENSE
+          retention-days: 1
+          if-no-files-found: error
       - name: Prepare isolated simulation copy
         run: |
           set -euo pipefail
-          echo 'c5303b24efaee1a12f03cd7504a1de38c96dff9ff22b9f200eb9c7158c8c6f9c  flowpad.zip' | shasum -a 256 -c -
+          echo 'bd196dc03359d09650a8fb52836ab3aaa6899b97e84e68b46b9f3d2ad0990363  flowpad.zip' | shasum -a 256 -c -
           mkdir fp-simulation
           unzip -qo flowpad.zip -d fp-simulation
           cd fp-simulation
@@ -85,7 +106,7 @@ jobs:
           xcrun simctl boot "$sim" || xcrun simctl list devices | grep "$sim" | grep Booted
           trap 'xcrun simctl shutdown "$sim" || true' EXIT
           xcrun simctl bootstatus "$sim" -b
-          app=app.flowpad.vertical
+          app=app.flowpad.editlab
           xcrun simctl install "$sim" "$RUNNER_TEMP/Sim/Build/Products/Debug-iphonesimulator/FlowPad.app"
           set -euo pipefail
           tmp=$(mktemp -d)
@@ -254,3 +275,107 @@ jobs:
           path: ${{ runner.temp }}/toolbar.png
           retention-days: 1
           if-no-files-found: warn
+
+      - name: Interleaved Swift comparison
+        run: |
+          set -euo pipefail
+          python3 - <<'COMPARE'
+          """Run from the root of the approved disposable iOS test bundle on a Mac."""
+          from pathlib import Path
+          import subprocess,shutil
+          root=Path("costs")
+          root.mkdir()
+          (root/"Package.swift").write_text("""// swift-tools-version:5.9
+          import PackageDescription
+          let package=Package(name:"Costs",platforms:[.macOS(.v13)],targets:[
+          .target(name:"Base"),.target(name:"NewCore"),
+          .executableTarget(name:"Compare",dependencies:["Base","NewCore"])])
+          """)
+          source=r'''
+          import Foundation
+          public func sampleTimes() throws ->([String:Double],Double) {
+              var results=[String:Double]()
+              var sum=0.0
+              let pages=(1...392).map { (String($0),1000.0,1300.0) }
+              let column=PageColumn(pages)
+              let samples=(1...120).map { [Double($0*3),Double(200+$0%20),0.5] }
+              let stroke=Stroke(id:"test",z:1,tool:"pen",color:"#225588",width:3.75,pts:samples)
+              let page=Page(id:"p",t:1,sec:"s",h:1300,paper:"blank",pt:[600,780])
+              let layout=Layout(t:1,sections:[Section(id:"s",title:"",pages:["p"])])
+              let book=Notebook(id:"local",title:"",size:"a4",metaT:1,created:1,layout:layout,pages:["p":page])
+              let scope=try StudentSheet(book,pageID:"p")
+              let window=try BoardWindow(book:book,at:1,document:trialID())
+              let ledger=try LessonLedger(scope,tag:scope.tag,digest:StudentSheet.labPDF,bookMode:true,window:window)
+              func time(_ name:String,_ n:Int,_ work:(Int)throws->Void) rethrows {
+                  let start=DispatchTime.now().uptimeNanoseconds
+                  for i in 0..<n {try work(i)}
+                  results[name]=Double(DispatchTime.now().uptimeNanoseconds-start)/Double(n)/1000
+              }
+              time("pressure",5000) { i in
+                  var prev=Double(i%5)*0.1
+                  for p in stroke.pts {
+                      prev=Ink.shapePressure(p[2],sensitivity:0.4,previous:prev)
+                      sum+=Ink.pressureWidth(3.75,prev)
+                  }
+              }
+              time("transform",400) { i in
+                  sum+=stroke.transformed(x:Double(i),y:4,scale:1.1,angle:0.125).pts[9][0]
+              }
+              time("partial",350) { i in
+                  sum+=Double(stroke.cut(x:Double(i%200)+5,y:210,radius:8)?.count ?? 0)
+              }
+              time("layout",200) { i in
+                  for j in 1...782 {
+                      let y=column.tops[abs(j-391)]+Double(i)
+                      sum+=Double(column.window(y,y+700).count)
+                  }
+              }
+              try time("legacy",180) { _ in
+                  var l=ledger
+                  let batch=try l.prepare([stroke],removed:[],page:page)
+                  sum+=Double(try JSONEncoder().encode(batch).count)
+              }
+              /*EDIT*/
+              return (results,sum)
+          }
+          '''
+          shared=r'''
+              var seeded=ledger
+              let room=trialID()
+              try seeded.seedEdits(room:room)
+              var state=LessonState(room:room,page:seeded.tag,sha256:seeded.digest,revision:1)
+              state.seeded=true
+              try seeded.observe(state,room:room)
+              try time("joint",180) { _ in
+                  var l=seeded
+                  let batch=try l.prepare([stroke],removed:[],page:page)
+                  sum+=Double(try JSONEncoder().encode(batch).count)
+              }
+          '''
+          for path,name in (("baseline/OpenPadCore","Base"),("ios/OpenPadCore","NewCore")):
+              dest=root/"Sources"/name
+              shutil.copytree(Path(path)/"Sources/OpenPadCore",dest)
+              (dest/"Measure.swift").write_text(source.replace("/*EDIT*/",shared if name=="NewCore" else ""))
+          main=root/"Sources/Compare"
+          main.mkdir()
+          (main/"main.swift").write_text(r'''
+          import Base
+          import NewCore
+          import Foundation
+          var data=[String:[Double]]()
+          for round in 0..<7 {
+              for new in [false,true,true,false] {
+                  let (values,checksum)=try new ? NewCore.sampleTimes():Base.sampleTimes()
+                  precondition(checksum.isFinite && checksum>0)
+                  if round>0 {
+                      for (k,v) in values {data[(new ? "lab_":"old_")+k,default:[]].append(v)}
+                  }
+              }
+          }
+          for k in data.keys.sorted() {
+              let values=data[k]!.sorted()
+              print("LAB_US",k,values.count,(values[5]+values[6])/2,values[11])
+          }
+          ''')
+          subprocess.run(["swift","run","--package-path",str(root),"-c","release","Compare"],check=True)
+          COMPARE
