@@ -1,15 +1,30 @@
 --- a/ios/OpenPadCore/Sources/OpenPadCore/LessonLedger.swift
 +++ b/ios/OpenPadCore/Sources/OpenPadCore/LessonLedger.swift
-@@ -148,13 +148,23 @@
+@@ -140,21 +140,36 @@
+     }
+     public mutating func observe(_ state:LessonState,room:String,ack:Change?=nil) throws {
+         try state.check(room:room,tag:tag,digest:digest)
++        var accepted=state
+         if let seed {
+             guard room==seed.room,state.seeded==true,state.revision>=1,
+                   state.strokes.allSatisfy({ $0.tool != nil && $0.color==$0.color.lowercased() }) else {throw LedgerError.conflict}
+-            if state.revision==1 && state.strokes != seed.strokes {throw LedgerError.conflict}
++            if state.revision==1 {
++                guard state.strokes==seed.strokes else {throw LedgerError.conflict}
++                // Reuse verified COW storage before comparing a replay to the
++                // previous state. Do not walk two identical point lists twice.
++                accepted.strokes=seed.strokes
++            }
+         } else if state.seeded==true {throw LedgerError.conflict}
          if let old=last {
              guard state.revision>=old.revision,old.sealed != true || state.sealed==true,
-                   state.revision != old.revision || old.strokes==state.strokes else {throw LedgerError.conflict}
+-                  state.revision != old.revision || old.strokes==state.strokes else {throw LedgerError.conflict}
++                  state.revision != old.revision || old.strokes==accepted.strokes else {throw LedgerError.conflict}
 +            // An exact replay has already passed state.check, seed checks,
 +            // monotonic sealing and full equality. Never skip a pending ACK.
-+            if let seed,ack==nil,state.revision==old.revision {
-+                var replay=state
-+                replay.strokes=state.revision==1 ? seed.strokes : old.strokes
-+                last=replay
++            if editing,ack==nil,state.revision==old.revision {
++                if state.revision != 1 {accepted.strokes=old.strokes}
++                last=accepted
 +                return
 +            }
              let ids=Dictionary(uniqueKeysWithValues:old.strokes.map { ($0.id,$0) })
@@ -27,15 +42,11 @@
              }
          }
          if let ack {
-@@ -180,7 +190,11 @@
+@@ -180,7 +195,7 @@
              } else if echoed != nil { throw LedgerError.conflict }
              pending.removeFirst()
          }
 -        last=state
-+        // The revision-one wire copy is exactly equal to the local seed.
-+        // Reuse its COW storage, keeping all metadata from the response.
-+        var accepted=state
-+        if let seed,state.revision==1 {accepted.strokes=seed.strokes}
 +        last=accepted
      }
      public func visible(on page:Page,reusing cache:[String:Stroke]=[:])->[Stroke] {

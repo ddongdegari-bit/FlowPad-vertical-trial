@@ -21,7 +21,7 @@ jobs:
           cp -R ios/OpenPadCore candidate
           swift test --package-path prior -c release
           swift test --package-path candidate -c release -Xswiftc -DLAB_CANDIDATE
-          for side in prior candidate candidate prior; do
+          for side in prior candidate candidate prior candidate prior prior candidate; do
             echo "RESULT $side"
             swift test --package-path "$side" -c release --skip-build --filter testLab72LedgerMemory
           done
