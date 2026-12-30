@@ -1,0 +1,110 @@
+--- a/ios/OpenPadCore/Tests/OpenPadCoreTests/StudentSheetTests.swift
++++ b/ios/OpenPadCore/Tests/OpenPadCoreTests/StudentSheetTests.swift
+@@ -649,3 +649,107 @@
+         XCTAssertEqual(copy.pages["p1"]?.gone,["live"])
+     }
+ }
++
++extension StudentSheetTests {
++    func testVerifiedReplayAndSeal() throws {
++        let (_,_,base,initial)=try sharedCase()
++        var log=base
++        let bytes=try JSONEncoder().encode(initial)
++        var fresh=try JSONDecoder().decode(LessonState.self,from:bytes)
++        try log.observe(fresh,room:fresh.room)
++        XCTAssertEqual(log.last,initial)
++        var newer=initial
++        newer.revision=2
++        newer.strokes.removeLast()
++        try log.observe(newer,room:newer.room)
++        XCTAssertThrowsError(try log.observe(fresh,room:fresh.room))
++        var bad=newer
++        bad.strokes[0].dashed=true
++        XCTAssertThrowsError(try log.observe(bad,room:bad.room))
++        XCTAssertEqual(log.last,newer)
++        let action=try log.history(redo:false)
++        let first=try XCTUnwrap(action.changes.first)
++        XCTAssertThrowsError(try log.observe(newer,room:newer.room,ack:first))
++        XCTAssertEqual(log.pending.first,first)
++        try log.rejectedHistory(first)
++        var sealed=newer
++        sealed.sealed=true
++        try log.observe(sealed,room:sealed.room)
++        XCTAssertEqual(log.last,sealed)
++        XCTAssertThrowsError(try log.observe(newer,room:newer.room))
++        fresh.strokes.removeAll()
++        XCTAssertEqual(base.last,initial)
++        let saved=try JSONDecoder().decode(LessonLedger.self,from:JSONEncoder().encode(log))
++        XCTAssertEqual(saved.last,sealed)
++    }
++}
++
++#if os(macOS)
++import Darwin
++
++extension StudentSheetTests {
++    private func heapBytes() -> Int {
++        var stats=malloc_statistics_t()
++        malloc_zone_statistics(nil,&stats)
++        return Int(stats.size_in_use)
++    }
++
++    private func fixture(_ count:Int,_ points:Int) throws -> (LessonLedger,Data) {
++        var book=sample()
++        var lines=[Stroke]()
++        for j in 0..<count {
++            var stroke=line("s"+String(j))
++            var pts=[[Double]]()
++            for k in 0..<points {
++                pts.append([Double(50+k),Double(50+(j+k)%800),0.5])
++            }
++            stroke.pts=pts
++            stroke.z=Double(j+1)
++            lines.append(stroke)
++        }
++        book.pages["p1"]?.strokes=lines
++        let w=try BoardWindow(book:book,at:1,document:trialID())
++        let page=try w.sheets(book)[0]
++        let room=trialID()
++        var log=try LessonLedger(page,tag:page.tag,digest:StudentSheet.labPDF,bookMode:true,window:w)
++        try log.seedEdits(room:room)
++        let seed=try XCTUnwrap(log.seed)
++        XCTAssertEqual(seed.strokes.count,count)
++        var received=LessonState(room:room,page:log.tag,sha256:log.digest,revision:1,strokes:seed.strokes)
++        received.seeded=true
++        return (log,try JSONEncoder().encode(received))
++    }
++
++    @inline(never) private func receiveOnce(_ log:inout LessonLedger,_ raw:Data) throws {
++        let state=try JSONDecoder().decode(LessonState.self,from:raw)
++        try log.observe(state,room:state.room)
++    }
++    func testLab72LedgerMemory() throws {
++        for count in [66,1600] {
++            var (log,wire)=try fixture(count,count==66 ? 27:180)
++            let before=heapBytes()
++            try autoreleasepool {try receiveOnce(&log,wire)}
++            let held=heapBytes()-before
++            let seed=try XCTUnwrap(log.seed)
++            let last=try XCTUnwrap(log.last)
++            let shared=seed.strokes.withUnsafeBufferPointer { one in
++                last.strokes.withUnsafeBufferPointer { two in one.baseAddress==two.baseAddress }
++            }
++            #if LAB_CANDIDATE
++            XCTAssertTrue(shared)
++            #endif
++            let unchanged=try JSONDecoder().decode(LessonState.self,from:wire)
++            var times=[Double]()
++            for i in 0..<15 {
++                let start=DispatchTime.now().uptimeNanoseconds
++                try log.observe(unchanged,room:unchanged.room)
++                let elapsed=Double(DispatchTime.now().uptimeNanoseconds-start)/1000000
++                if i>=2 {times.append(elapsed)}
++            }
++            XCTAssertEqual(log.last,unchanged)
++            times.sort()
++            print("LAB72 count=\(count) heldBytes=\(held) shared=\(shared) observeMs=\(times[6])")
++        }
++    }
++}
++#endif

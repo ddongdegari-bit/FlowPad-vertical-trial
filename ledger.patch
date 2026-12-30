@@ -1,0 +1,42 @@
+--- a/ios/OpenPadCore/Sources/OpenPadCore/LessonLedger.swift
++++ b/ios/OpenPadCore/Sources/OpenPadCore/LessonLedger.swift
+@@ -148,13 +148,23 @@
+         if let old=last {
+             guard state.revision>=old.revision,old.sealed != true || state.sealed==true,
+                   state.revision != old.revision || old.strokes==state.strokes else {throw LedgerError.conflict}
++            // An exact replay has already passed state.check, seed checks,
++            // monotonic sealing and full equality. Never skip a pending ACK.
++            if let seed,ack==nil,state.revision==old.revision {
++                var replay=state
++                replay.strokes=state.revision==1 ? seed.strokes : old.strokes
++                last=replay
++                return
++            }
+             let ids=Dictionary(uniqueKeysWithValues:old.strokes.map { ($0.id,$0) })
+             for item in state.strokes {
+                 if let prior=ids[item.id],!prior.matches(item) {throw LedgerError.conflict}
+             }
+-            let remaining=Set(state.strokes.map(\.id))
+-            for item in old.strokes where !editing && item.author=="student" && !remaining.contains(item.id) {
+-                guard pending.contains(where:{$0.id==item.id && $0.line==nil}) else {throw LedgerError.conflict}
++            if !editing {
++                let remaining=Set(state.strokes.map(\.id))
++                for item in old.strokes where item.author=="student" && !remaining.contains(item.id) {
++                    guard pending.contains(where:{$0.id==item.id && $0.line==nil}) else {throw LedgerError.conflict}
++                }
+             }
+         }
+         if let ack {
+@@ -180,7 +190,11 @@
+             } else if echoed != nil { throw LedgerError.conflict }
+             pending.removeFirst()
+         }
+-        last=state
++        // The revision-one wire copy is exactly equal to the local seed.
++        // Reuse its COW storage, keeping all metadata from the response.
++        var accepted=state
++        if let seed,state.revision==1 {accepted.strokes=seed.strokes}
++        last=accepted
+     }
+     public func visible(on page:Page,reusing cache:[String:Stroke]=[:])->[Stroke] {
+         let local=Dictionary(mapping.map { ($1,$0) },uniquingKeysWith:{a,_ in a})
