@@ -1,4 +1,4 @@
-name: FlowPad 0.1.25 isolated shared editing checks
+name: FlowPad 0.1.25 Lab 73 ownership and shared editing checks
 on: [push]
 permissions:
   contents: read
@@ -13,9 +13,9 @@ jobs:
       - name: Verify source and test page layout
         run: |
           set -euo pipefail
-          echo '89dabe2bfc7da54c0c9aece3d8d5c99175f92d4c8e293ece0318da59f048eac4  flowpad.zip' | shasum -a 256 -c -
+          echo '82f0f7048299fb5d832d882f127d4ba665b44e1b43e1ca9311dff5441c968685  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
-          swift test -c release --package-path ios/OpenPadCore
+          swift test -c release --package-path ios/OpenPadCore -Xswiftc -DLAB_CANDIDATE
 
       - name: Prepare iPad project
         run: |
@@ -50,7 +50,7 @@ jobs:
       - name: Prepare isolated simulation copy
         run: |
           set -euo pipefail
-          echo '89dabe2bfc7da54c0c9aece3d8d5c99175f92d4c8e293ece0318da59f048eac4  flowpad.zip' | shasum -a 256 -c -
+          echo '82f0f7048299fb5d832d882f127d4ba665b44e1b43e1ca9311dff5441c968685  flowpad.zip' | shasum -a 256 -c -
           mkdir fp-simulation
           unzip -qo flowpad.zip -d fp-simulation
           cd fp-simulation
