@@ -1,0 +1,55 @@
+--- a/ios/OpenPad/Ink/InkViews.swift
++++ b/ios/OpenPad/Ink/InkViews.swift
+@@ -136,2 +136,27 @@
+         return CGRect(x: b.0, y: b.1, width: b.2 - b.0, height: b.3 - b.1)
++    }
++
++    // Joint lesson only, once when opening a sheet with existing editable ink.
++    // Keep the same page coordinate system. Never resize on individual samples.
++    private var fullInkArea: CGRect?
++    private func showArea(_ rect: CGRect) {
++        UIView.performWithoutAnimation {
++            bounds = rect
++            center = CGPoint(x:rect.midX,y:rect.midY)
++            setNeedsDisplay()
++        }
++    }
++    func fitExistingMarks() {
++        guard fullInkArea == nil, !isHidden, !items.isEmpty,
++              bounds.origin == .zero, !bounds.isEmpty else { return }
++        var box = CGRect.null
++        for item in items {
++            guard item.stroke.imageKey == nil,
++                  item.stroke.tool == "pen" || item.stroke.tool == "hl" else { return }
++            box = box.union(item.box)
++        }
++        let inset = box.insetBy(dx:-48,dy:-48).integral.intersection(bounds)
++        guard !inset.isEmpty, inset.width*inset.height < 0.6*bounds.width*bounds.height else { return }
++        fullInkArea = bounds
++        showArea(inset)
+     }
+@@ -191,2 +216,9 @@
+         if newItems.isEmpty { return }
++        // A mark outside the initial area expands the layer only once per visit.
++        if let full = fullInkArea,
++           dirty.contains(where: { !bounds.contains($0.intersection(full)) }) {
++            fullInkArea = nil
++            showArea(full)
++            return
++        }
+         if wasEmpty || reordered || dirty.count > 200 {
+@@ -200,2 +232,6 @@
+     func reset() {
++        if fullInkArea != nil {
++            fullInkArea = nil
++            if let parent = superview { showArea(parent.bounds) }
++        }
+         removeLanding()
+--- a/ios/OpenPad/Ink/PageCanvasController.swift
++++ b/ios/OpenPad/Ink/PageCanvasController.swift
+@@ -1231,2 +1231,5 @@
+         refreshInk()
++        if changed && model.boardSession?.sharedEditing == true {
++            ink.fitExistingMarks()
++        }
+         if refit || changed { fit() } else { updateLayout() }

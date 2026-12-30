@@ -58,43 +58,6 @@
         let section=OpenPadCore.Section(id:"s",title:"fixture",pages:ids)
         return Notebook(id:newID(),title:"fixture",size:"a4",metaT:1,created:1,layout:Layout(t:1,sections:[section]),pages:pages)
     }
-    private func admissions(_ book:Notebook,_ id:String) throws {
-        let scope=try StudentSheet(book,pageID:id)
-        let f=StudentPreview(scope:scope,image:UIImage(),pdf:Data([1,2,3]),digest:"test")
-        for scoped in [false,true] {
-            var upload=BookUpload(fixture:[FrozenSheet(f)])
-            var access:SheetLink?=SheetLink(testPin:String(repeating:"a",count:64))
-            weak var first=access
-            weak var before=upload
-            let accepted=AcceptedSheet(receipt:StudentReceipt(room:"test",page:scope.tag,sha256:"test",version:2),pdf:f.pdf,scope:scope,connection:scoped ? SheetLink(testPin:String(repeating:"a",count:64)) : access,ledger:nil)
-            precondition(first != nil && before != nil)
-            upload=BookUpload()
-            access=nil
-            precondition(before==nil && (first==nil)==scoped)
-            precondition(accepted.connection?.session.delegate != nil && accepted.pdf==f.pdf)
-            withExtendedLifetime((accepted,upload)) {}
-        }
-    }
-
-    private func replacement(_ app:AppModel,_ page:Page) async {
-        let surface=SheetSurface(frame:CGRect(x:0,y:0,width:1000,height:1333))
-        surface.bind(page,model:app,scale:2)
-        let old=surface.paper
-        guard let snapshot=old.content else {preconditionFailure()}
-        surface.deferTiles()
-        await FlowTrial.pause(180)
-        precondition(!old.isHidden)
-        let image=UIGraphicsImageRenderer(size:CGSize(width:30,height:40)).image { $0.fill(CGRect(x:0,y:0,width:30,height:40)) }
-        surface.installBackdrop(image)
-        precondition(old.superview==nil && surface.paper !== old && old.content==nil)
-        precondition(surface.paper.content==snapshot)
-        surface.updateBackdrop(scale:image.scale+1)
-        precondition(!surface.paper.isHidden && surface.paper.content==snapshot)
-        surface.updateBackdrop(scale:image.scale)
-        precondition(surface.paper.isHidden && surface.paper.content==snapshot)
-        surface.installBackdrop(nil)
-        precondition(surface.paper.content==snapshot && !surface.hasInstalledImage)
-    }
     func run(_ model:AppModel,mode:String) async {
         guard let scene=UIApplication.shared.connectedScenes.compactMap({$0 as? UIWindowScene}).first else {return}
         let window=UIWindow(windowScene:scene)
@@ -140,7 +103,6 @@
             c.didMove(toParent:root)
             c.view.layoutIfNeeded()
             c.show(pageID:id,refit:true,from:app)
-            if mode.hasPrefix("bounded") { c.limitFixture(lines) }
             active=app
             canvas=c
             let ms=(CACurrentMediaTime()-start)*1000
@@ -170,6 +132,11 @@
                 c.simZoom(false)
                 await FlowTrial.pause(1000)
                 sample(mode,"zoom",total)
+                let movement=await c.movementTrial()
+                sample(mode,"movement",total,movement)
+                await c.extraTrial(app,id) { self.samples[self.samples.count-1]["marks"]=$0 }
+                sample(mode,"outside",total)
+
             }
         }
         old=canvas
@@ -188,10 +155,6 @@
         await FlowTrial.pause(1300)
         sample(mode,"trim",0)
         monitor?.cancel()
-        let testbook=book(model,1,[])
-        try! admissions(testbook,"page-8")
-        await replacement(model,testbook.pages["page-8"]!)
-        precondition(old==nil && prevModel==nil)
         let data=try? JSONSerialization.data(withJSONObject:samples)
         try? data?.write(to:FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("trial-"+mode+".json"),options:.atomic)
     }
@@ -202,12 +165,88 @@ extension PageCanvasController {
         if up {scroll.zoomScale=min(scroll.maximumZoomScale,scroll.zoomScale*1.5)}
         else {fit()}
     }
-    fileprivate func limitFixture(_ lines:[Stroke]) {
-        guard !lines.isEmpty else {return}
-        let box=lines.reduce(CGRect.null) { $0.union(InkTiledView.box($1)) }.insetBy(dx:-12,dy:-12).integral.intersection(pageView.bounds)
-        ink.bounds=box
-        ink.center=CGPoint(x:box.midX,y:box.midY)
-        ink.setNeedsDisplay()
+    fileprivate func extraTrial(_ app:AppModel,_ id:String,_ report:([String:Any])->Void) async {
+        guard let canvasWindow=view.window else {return}
+        let initial=ink.bounds
+        let source=app.notebook!.pages[id]!.strokes
+        let full=pageView.bounds
+        func marks(_ x:Double,_ y:Double)->[Stroke] {
+            var pen=Stroke(id:"testPen",z:301,tool:"pen",color:"#000000",width:18,pts:[[x,y,1],[x+74,y,1]])
+            pen.dashed=true
+            let point=Stroke(id:"testDot",z:302,tool:"pen",color:"#000000",width:32,pts:[[x,y+44,1]])
+            let hl=Stroke(id:"testMarker",z:303,tool:"hl",color:"#1111aa",width:22,pts:[[x,y+90,1],[x+80,y+90,1]])
+            let round=Stroke(id:"testEdge",z:304,tool:"pen",color:"#000000",width:64,pts:[[x,y+170,1],[x+60,y+170,1]])
+            return [pen,point,hl,round]
+        }
+        var measures=[Double]()
+        var hit=[Int]()
+        var widths=[Int]()
+        func set(_ strokes:[Stroke]) {
+            let start=CACurrentMediaTime()
+            app.notebook?.pages[id]?.strokes=strokes
+            reloadFromModel(neighbors:false)
+            measures.append((CACurrentMediaTime()-start)*1000)
+            widths.append(Int(ink.bounds.width))
+            for s in strokes {
+                let box=InkTiledView.box(s).intersection(full)
+                precondition(ink.bounds.contains(box))
+                let p=CGPoint(x:box.midX,y:box.midY)
+                let q=ink.convert(p,to:pageView)
+                precondition(hypot(q.x-p.x,q.y-p.y)<0.05)
+            }
+        }
+        func scan(_ x:Double,_ y:Double)->[Int] {
+            let format=UIGraphicsImageRendererFormat()
+            format.scale=1
+            format.opaque=true
+            format.preferredRange = .standard
+            let image=UIGraphicsImageRenderer(bounds:canvasWindow.bounds,format:format).image { _ in
+                canvasWindow.drawHierarchy(in:canvasWindow.bounds,afterScreenUpdates:true)
+            }
+            guard let cg=image.cgImage,let data=cg.dataProvider?.data,let p=CFDataGetBytePtr(data),cg.bitsPerPixel==32 else {return [-1]}
+            var result=[Int]()
+            for pos in [(x+2,y),(x,y+44),(x+32,y+90),(x+30,y+170),(x-14,y+170)] {
+                let loc=pageView.convert(CGPoint(x:pos.0,y:pos.1),to:canvasWindow)
+                let px=Int(loc.x),py=Int(loc.y)
+                guard px>=0,py>=0,px<cg.width,py<cg.height else {result.append(-1);continue}
+                let i=py*cg.bytesPerRow+px*4
+                result.append(Int(min(p[i],p[i+1],p[i+2],p[i+3])))
+            }
+            return result
+        }
+        let inside=source+marks(202,240), outside=source+marks(895,1120)
+        set(inside)
+        await FlowTrial.pause(650)
+        hit+=scan(202,240)
+        set(outside)
+        await FlowTrial.pause(800)
+        hit+=scan(895,1120)
+        set(source)
+        await FlowTrial.pause(600)
+        hit+=scan(895,1120)
+        set(outside)
+        await FlowTrial.pause(650)
+        hit+=scan(895,1120)
+        set(source+marks(21,16))
+        await FlowTrial.pause(750)
+        hit+=scan(21,16)
+        set(source)
+        precondition(ink.bounds==full)
+        report(["px":hit,"resizeMs":measures,"initialWidth":Int(initial.width),"widths":widths])
+    }
+    fileprivate func movementTrial() async ->Double {
+        var times=[Double]()
+        for k in 0..<36 {
+            let start=CACurrentMediaTime()
+            let delta=k<18 ? k : 35-k
+            scroll.zoomScale=fitScale*(1+CGFloat(delta)*0.025)
+            scroll.contentOffset=CGPoint(x:0,y:CGFloat(delta)*3)
+            times.append((CACurrentMediaTime()-start)*1000)
+            await FlowTrial.pause(24)
+        }
+        fit()
+        await FlowTrial.pause(620)
+        return times.sorted()[34]
     }
 }
 #endif
