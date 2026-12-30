@@ -1,27 +1,82 @@
-name: FlowPad 0.1.25 isolated ledger comparison
+name: FlowPad 0.1.25 isolated canvas lifetime checks
 on: [push]
 permissions:
   contents: read
 jobs:
-  compare:
+  build:
     runs-on: macos-15-intel
-    timeout-minutes: 20
+    timeout-minutes: 48
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Test the baseline and candidate with identical synthetic pages
+      - name: Prepare isolated simulation copy
         run: |
           set -euo pipefail
           echo '89dabe2bfc7da54c0c9aece3d8d5c99175f92d4c8e293ece0318da59f048eac4  flowpad.zip' | shasum -a 256 -c -
-          unzip -q flowpad.zip 'ios/OpenPadCore/*'
-          git apply check.patch
-          cp -R ios/OpenPadCore prior
-          git apply ledger.patch
-          cp -R ios/OpenPadCore candidate
-          swift test --package-path prior -c release
-          swift test --package-path candidate -c release -Xswiftc -DLAB_CANDIDATE
-          for side in prior candidate candidate prior candidate prior prior candidate; do
-            echo "RESULT $side"
-            swift test --package-path "$side" -c release --skip-build --filter testLab72LedgerMemory
+          mkdir fp-simulation
+          unzip -qo flowpad.zip -d fp-simulation
+          cd fp-simulation
+          python3 - <<'PY'
+          """Use only inside a disposable unpacked test bundle, before running XcodeGen."""
+          from pathlib import Path
+          root=Path('ios')
+          project=root/'project.yml'
+          spec=project.read_text(encoding='utf8')
+          assert '  PriorPad:\n' in spec
+          spec=spec[:spec.index('  OriginalCore:\n')]+spec[spec.index('  OpenPad:\n'):]
+          for target in ['ReferencePad','PriorPad','PriorCore','OriginalCore']:
+              spec=spec.replace('      - target: '+target+'\n','')
+          project.write_text(spec,encoding='utf8')
+          entry=root/'OpenPad/App/OpenPadApp.swift'
+          src=entry.read_text(encoding='utf8')
+          src=src[src.index('import SwiftUI'):]
+          src=src[:src.index('            if ProcessInfo.processInfo.arguments.contains("-SpeedRef")')]+src[src.index('            else { RootView()'):].replace('            else { RootView()', '            Group { RootView()',1)
+          entry.write_text(src,encoding='utf8')
+          # CAMetalDrawable timing is unsupported on the simulator. Do not change rendering.
+          metal=root/'OpenPad/Ink/MetalPenView.swift'
+          src=metal.read_text(encoding='utf8')
+          src=src[:src.index('        let stamp = sampleTime ?? CACurrentMediaTime()')]+src[src.index('        cmd.addCompletedHandler'):]
+          src=src.replace('let ms = (command.gpuEndTime-command.gpuStartTime)*1000','let ms:Double = 0')
+          metal.write_text(src,encoding='utf8')
+          canvas=root/'OpenPad/Ink/PageCanvasController.swift'
+          text=canvas.read_text()
+          needle='if args.contains("-PhotoChecks") {await exercisePhotos(model);return}'
+          assert text.count(needle)==1
+          text=text.replace(needle,'if let mode=args.first(where:{$0.hasPrefix("-sim72-")}) { await IsolatedSheetTrial().run(model,mode:String(mode.dropFirst(7)));return }\n        '+needle)
+          needle='SheetCache.shared.prepare(pages,store:model.store,current:'
+          assert text.count(needle)==1
+          text=text.replace(needle,'SheetCache.shared.prepare(ProcessInfo.processInfo.arguments.contains(where:{$0.hasPrefix("-sim72-noahead")}) ? [] : pages,store:model.store,current:')
+          canvas.write_text(text+'\n'+Path('../probe.swift').read_text())
+          PY
+      - name: Prepare iPad project
+        run: |
+          set -euo pipefail
+          curl -fLsS --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o xcodegen.zip
+          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 -c -
+          unzip -qo xcodegen.zip -d "$RUNNER_TEMP"
+          export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH"
+          cd fp-simulation/ios
+          xcodegen generate
+      - name: iPad simulator synthetic lifetime trials
+        run: |
+          #!/bin/bash
+          set -euo pipefail
+          # Use an ephemeral iPad on the CI machine. The test only opens its own temporary library.
+          cd fp-simulation/ios
+          sim=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; rows=json.load(sys.stdin)["devices"];print(next(d["udid"] for key in sorted(rows,key=lambda k: "iOS-18" not in k) if "iOS-" in key for d in sorted(rows[key],key=lambda d:"13-inch" not in d["name"]) if "iPad" in d["name"]))')
+          xcodebuild -project OpenPad.xcodeproj -scheme OpenPad -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" -derivedDataPath "$RUNNER_TEMP/Sim" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/simlog" | grep -E 'error:|BUILD (SUCCEEDED|FAILED)'
+          xcrun simctl boot "$sim" || xcrun simctl list devices | grep "$sim" | grep Booted
+          trap 'xcrun simctl shutdown "$sim" || true' EXIT
+          xcrun simctl bootstatus "$sim" -b
+          app=app.flowpad.editlab
+          xcrun simctl install "$sim" "$RUNNER_TEMP/Sim/Build/Products/Debug-iphonesimulator/FlowPad.app"
+          for mode in empty1 one1 joint1 flat1 noahead1 bounded1 joint2 empty2; do
+            xcrun simctl launch --terminate-running-process "$sim" "$app" -SpeedLatest "-sim72-$mode" >/dev/null
+            folder=$(xcrun simctl get_app_container "$sim" "$app" data)
+            report="$folder/Documents/trial-$mode.json"
+            for i in {1..90}; do if [ -s "$report" ]; then break; fi; sleep 1; done
+            test -s "$report" || { echo "No simulator response $mode"; exit 1; }
+            python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("SIM72",sys.argv[2],json.dumps(d,separators=(",",":")));assert d[-1]["phase"]=="trim" and d[-1]["MiB"]>0' "$report" "$mode"
+            xcrun simctl terminate "$sim" "$app"
           done
