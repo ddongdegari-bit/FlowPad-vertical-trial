@@ -112,6 +112,14 @@
             await FlowTrial.pause(round==2 ? 7150:1700)
             sample(mode,"settled"+label,total)
             if round==2 {
+                var values=[FrameProbe.footprint()]
+                for _ in 0..<12 {
+                    await FlowTrial.pause(400)
+                    values.append(FrameProbe.footprint())
+                }
+                samples[samples.count-1]["hold"]=values
+            }
+            if round==2 {
                 var draws=[Double]()
                 for k in 0..<16 {
                     let t=CACurrentMediaTime()
@@ -133,7 +141,8 @@
                 await FlowTrial.pause(1000)
                 sample(mode,"zoom",total)
                 let movement=await c.movementTrial()
-                sample(mode,"movement",total,movement)
+                sample(mode,"movement",total,movement[1])
+                samples[samples.count-1]["layoutMs"]=movement
                 await c.extraTrial(app,id) { self.samples[self.samples.count-1]["marks"]=$0 }
                 sample(mode,"outside",total)
 
@@ -234,9 +243,10 @@ extension PageCanvasController {
         precondition(ink.bounds==full)
         report(["px":hit,"resizeMs":measures,"initialWidth":Int(initial.width),"widths":widths])
     }
-    fileprivate func movementTrial() async ->Double {
+    fileprivate func movementTrial() async ->[Double] {
         var times=[Double]()
-        for k in 0..<36 {
+        for j in 0..<144 {
+            let k=j%36
             let start=CACurrentMediaTime()
             let delta=k<18 ? k : 35-k
             scroll.zoomScale=fitScale*(1+CGFloat(delta)*0.025)
@@ -246,7 +256,8 @@ extension PageCanvasController {
         }
         fit()
         await FlowTrial.pause(620)
-        return times.sorted()[34]
+        let sorted=times.sorted()
+        return [sorted[72],sorted[136],sorted[143]]
     }
 }
 #endif

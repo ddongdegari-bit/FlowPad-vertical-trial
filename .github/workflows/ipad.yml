@@ -1,4 +1,4 @@
-name: FlowPad 0.1.25 isolated joint ink region checks
+name: FlowPad 0.1.25 fixed-origin ink region diagnostics
 on: [push]
 permissions:
   contents: read
@@ -79,7 +79,7 @@ jobs:
           xcrun simctl bootstatus "$sim" -b
           app=app.flowpad.editlab
           xcrun simctl install "$sim" "$RUNNER_TEMP/Sim/Build/Products/Debug-iphonesimulator/FlowPad.app"
-          for mode in joint5 fix5 fix6 joint6; do
+          for mode in joint7 fix7 fix8 joint8; do
             xcrun simctl launch --terminate-running-process "$sim" "$app" -SpeedLatest "-sim72-$mode" >/dev/null
             folder=$(xcrun simctl get_app_container "$sim" "$app" data)
             report="$folder/Documents/trial-$mode.json"

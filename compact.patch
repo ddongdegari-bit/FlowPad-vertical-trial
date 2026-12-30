@@ -1,6 +1,6 @@
 --- a/ios/OpenPad/Ink/InkViews.swift
 +++ b/ios/OpenPad/Ink/InkViews.swift
-@@ -136,2 +136,27 @@
+@@ -136,2 +136,31 @@
          return CGRect(x: b.0, y: b.1, width: b.2 - b.0, height: b.3 - b.1)
 +    }
 +
@@ -23,12 +23,16 @@
 +                  item.stroke.tool == "pen" || item.stroke.tool == "hl" else { return }
 +            box = box.union(item.box)
 +        }
-+        let inset = box.insetBy(dx:-48,dy:-48).integral.intersection(bounds)
++        // Anchor the tile grid at the original paper origin on every zoom level.
++        let endX = min(bounds.width,64*ceil((box.maxX+48)/64))
++        let endY = min(bounds.height,64*ceil((box.maxY+48)/64))
++        guard endX>0, endY>0 else { return }
++        let inset = CGRect(x:0,y:0,width:endX,height:endY)
 +        guard !inset.isEmpty, inset.width*inset.height < 0.6*bounds.width*bounds.height else { return }
 +        fullInkArea = bounds
 +        showArea(inset)
      }
-@@ -191,2 +216,9 @@
+@@ -191,2 +220,9 @@
          if newItems.isEmpty { return }
 +        // A mark outside the initial area expands the layer only once per visit.
 +        if let full = fullInkArea,
@@ -38,7 +42,7 @@
 +            return
 +        }
          if wasEmpty || reordered || dirty.count > 200 {
-@@ -200,2 +232,6 @@
+@@ -200,2 +236,6 @@
      func reset() {
 +        if fullInkArea != nil {
 +            fullInkArea = nil
