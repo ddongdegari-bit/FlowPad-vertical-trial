@@ -1,4 +1,4 @@
-name: FlowPad 0.1.25 isolated canvas lifetime checks
+name: FlowPad 0.1.25 verified handoff and retired PDF tiles
 on: [push]
 permissions:
   contents: read
@@ -17,6 +17,8 @@ jobs:
           mkdir fp-simulation
           unzip -qo flowpad.zip -d fp-simulation
           cd fp-simulation
+          patch -p1 < ../lifetime.patch
+          grep -q "func retireTiles()" ios/OpenPad/Ink/PageCanvasController.swift
           python3 - <<'PY'
           """Use only inside a disposable unpacked test bundle, before running XcodeGen."""
           from pathlib import Path
@@ -66,12 +68,17 @@ jobs:
           cd fp-simulation/ios
           sim=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; rows=json.load(sys.stdin)["devices"];print(next(d["udid"] for key in sorted(rows,key=lambda k: "iOS-18" not in k) if "iOS-" in key for d in sorted(rows[key],key=lambda d:"13-inch" not in d["name"]) if "iPad" in d["name"]))')
           xcodebuild -project OpenPad.xcodeproj -scheme OpenPad -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" -derivedDataPath "$RUNNER_TEMP/Sim" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/simlog" | grep -E 'error:|BUILD (SUCCEEDED|FAILED)'
+          echo "PAD_SIM=$sim" >> "$GITHUB_ENV"
+      - name: Verify timed handoff and tile retirement
+        run: |
+          set -euo pipefail
+          sim="$PAD_SIM"
           xcrun simctl boot "$sim" || xcrun simctl list devices | grep "$sim" | grep Booted
           trap 'xcrun simctl shutdown "$sim" || true' EXIT
           xcrun simctl bootstatus "$sim" -b
           app=app.flowpad.editlab
           xcrun simctl install "$sim" "$RUNNER_TEMP/Sim/Build/Products/Debug-iphonesimulator/FlowPad.app"
-          for mode in empty1 one1 joint1 flat1 noahead1 bounded1 joint2 empty2; do
+          for mode in joint3 empty3 empty4 joint4; do
             xcrun simctl launch --terminate-running-process "$sim" "$app" -SpeedLatest "-sim72-$mode" >/dev/null
             folder=$(xcrun simctl get_app_container "$sim" "$app" data)
             report="$folder/Documents/trial-$mode.json"

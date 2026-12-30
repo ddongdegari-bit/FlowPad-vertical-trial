@@ -58,6 +58,43 @@
         let section=OpenPadCore.Section(id:"s",title:"fixture",pages:ids)
         return Notebook(id:newID(),title:"fixture",size:"a4",metaT:1,created:1,layout:Layout(t:1,sections:[section]),pages:pages)
     }
+    private func admissions(_ book:Notebook,_ id:String) throws {
+        let scope=try StudentSheet(book,pageID:id)
+        let f=StudentPreview(scope:scope,image:UIImage(),pdf:Data([1,2,3]),digest:"test")
+        for scoped in [false,true] {
+            var upload=BookUpload(fixture:[FrozenSheet(f)])
+            var access:SheetLink?=SheetLink(testPin:String(repeating:"a",count:64))
+            weak var first=access
+            weak var before=upload
+            let accepted=AcceptedSheet(receipt:StudentReceipt(room:"test",page:scope.tag,sha256:"test",version:2),pdf:f.pdf,scope:scope,connection:scoped ? SheetLink(testPin:String(repeating:"a",count:64)) : access,ledger:nil)
+            precondition(first != nil && before != nil)
+            upload=BookUpload()
+            access=nil
+            precondition(before==nil && (first==nil)==scoped)
+            precondition(accepted.connection?.session.delegate != nil && accepted.pdf==f.pdf)
+            withExtendedLifetime((accepted,upload)) {}
+        }
+    }
+
+    private func replacement(_ app:AppModel,_ page:Page) async {
+        let surface=SheetSurface(frame:CGRect(x:0,y:0,width:1000,height:1333))
+        surface.bind(page,model:app,scale:2)
+        let old=surface.paper
+        guard let snapshot=old.content else {preconditionFailure()}
+        surface.deferTiles()
+        await FlowTrial.pause(180)
+        precondition(!old.isHidden)
+        let image=UIGraphicsImageRenderer(size:CGSize(width:30,height:40)).image { $0.fill(CGRect(x:0,y:0,width:30,height:40)) }
+        surface.installBackdrop(image)
+        precondition(old.superview==nil && surface.paper !== old && old.content==nil)
+        precondition(surface.paper.content==snapshot)
+        surface.updateBackdrop(scale:image.scale+1)
+        precondition(!surface.paper.isHidden && surface.paper.content==snapshot)
+        surface.updateBackdrop(scale:image.scale)
+        precondition(surface.paper.isHidden && surface.paper.content==snapshot)
+        surface.installBackdrop(nil)
+        precondition(surface.paper.content==snapshot && !surface.hasInstalledImage)
+    }
     func run(_ model:AppModel,mode:String) async {
         guard let scene=UIApplication.shared.connectedScenes.compactMap({$0 as? UIWindowScene}).first else {return}
         let window=UIWindow(windowScene:scene)
@@ -151,6 +188,10 @@
         await FlowTrial.pause(1300)
         sample(mode,"trim",0)
         monitor?.cancel()
+        let testbook=book(model,1,[])
+        try! admissions(testbook,"page-8")
+        await replacement(model,testbook.pages["page-8"]!)
+        precondition(old==nil && prevModel==nil)
         let data=try? JSONSerialization.data(withJSONObject:samples)
         try? data?.write(to:FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("trial-"+mode+".json"),options:.atomic)
     }

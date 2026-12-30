@@ -1,0 +1,29 @@
+--- a/ios/OpenPad/Views/BoardPicker.swift
++++ b/ios/OpenPad/Views/BoardPicker.swift
+@@ -226,2 +226,6 @@
+             room.studentTrial=sheet
++            // Only a verified hand-off may release the first upload's retry data.
++            // The accepted sheets own their wire (the same instance on legacy rooms).
++            upload=BookUpload()
++            access=nil
+             native=NativeLesson(model,room,.desk)
+--- a/ios/OpenPad/Ink/PageCanvasController.swift
++++ b/ios/OpenPad/Ink/PageCanvasController.swift
+@@ -140,2 +140,11 @@
+         }
++    }
++
++    // Called only when this tiled view has been permanently replaced.
++    // Jobs waiting for a PDF reader will fail their existing current() check.
++    func retireTiles() {
++        lock.lock()
++        _content = nil
++        sampled = false
++        lock.unlock()
+     }
+--- a/ios/OpenPad/Ink/SheetSurface.swift
++++ b/ios/OpenPad/Ink/SheetSurface.swift
+@@ -57,2 +57,3 @@
+             replacement.content = paper.content
++            paper.retireTiles()
+             paper.removeFromSuperview()
