@@ -55,9 +55,28 @@ final class PaletteCost:XCTestCase {
         }
         try codec("ordinary")
         #if PALETTE_CANDIDATE
+        XCTAssertEqual(MemoryLayout<Stroke>.stride,160)
+        XCTAssertEqual(MemoryLayout<LessonLine>.stride,120)
+        let before=Array(strokes.prefix(120))
         let rgb=try decoder.decode(BoardRGB.self,from:encoder.encode("#ffff00"))
         for i in strokes.indices where strokes[i].lessonAuthor=="teacher" {strokes[i].boardColor=rgb}
         try codec("mapped")
+        let after=Array(strokes.prefix(120))
+        let samples=[before,after]
+        let bytes=try samples.map {try encoder.encode($0)}
+        let pencil=try decoder.decode([Stroke].self,from:bytes[1])
+        XCTAssertEqual(pencil,after)
+        for i in 0..<80 {
+            for slot in (i%2 == 0 ? [0,1]:[1,0]) {
+                let begin=DispatchTime.now().uptimeNanoseconds
+                let data=try encoder.encode(samples[slot])
+                let split=DispatchTime.now().uptimeNanoseconds
+                let read=try decoder.decode([Stroke].self,from:bytes[slot])
+                let end=DispatchTime.now().uptimeNanoseconds
+                checksum += data.count + read.count
+                print("PAIR_MS",i,slot,Double(split-begin)/1e6,Double(end-split)/1e6)
+            }
+        }
         #endif
         XCTAssertGreaterThan(checksum,0)
     }

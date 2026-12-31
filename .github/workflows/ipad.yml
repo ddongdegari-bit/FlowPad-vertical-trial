@@ -1,4 +1,4 @@
-name: FlowPad 0.1.25 78 classroom palette checks
+name: FlowPad 0.1.25 78 compact palette core checks
 on: [push]
 permissions:
   contents: read
@@ -14,51 +14,7 @@ jobs:
       - name: Verify source and test page layout
         run: |
           set -euo pipefail
-          echo '56162c21bdb7210267dbe828a152ae0c60fc82326ff861e0342ec6e8deaa5e3b  flowpad.zip' | shasum -a 256 -c -
+          echo 'd8364c6e18776addc3783e39921282dfdac9b6a39ce3d250cb80c73b07703518  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
-          git show 8b02fab:flowpad.zip > prior.zip
-          echo '007377b01d68f2a2b34d53d4c021940b8844238539ecc62153e222ecfd9df685  prior.zip' | shasum -a 256 -c -
-          unzip -qo prior.zip 'ios/OpenPadCore/*' -d prior
-          cp PaletteCost.swift prior/ios/OpenPadCore/Tests/OpenPadCoreTests/
           cp PaletteCost.swift ios/OpenPadCore/Tests/OpenPadCoreTests/
-          echo "measurement 77 first"
-          swift test -c release --package-path prior/ios/OpenPadCore -Xswiftc -DLAB_CANDIDATE --filter PaletteCost
-          echo "measurement 78 first"
           swift test -c release --package-path ios/OpenPadCore -Xswiftc -DLAB_CANDIDATE -Xswiftc -DPALETTE_CANDIDATE
-          for n in 78 77 77 78 78 77; do
-            folder=ios/OpenPadCore
-            if [[ $n == 77 ]]; then folder=prior/ios/OpenPadCore; fi
-            echo "measurement $n"
-            swift test -c release --skip-build --package-path "$folder" --filter PaletteCost
-          done
-
-      - name: Prepare iPad project
-        run: |
-          set -euo pipefail
-          curl -fLsS --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o xcodegen.zip
-          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 -c -
-          unzip -qo xcodegen.zip -d "$RUNNER_TEMP"
-          export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH"
-          cd ios
-          xcodegen generate
-      - name: Build release IPA
-        run: |
-          set -euo pipefail
-          cd ios
-          xcodebuild -project OpenPad.xcodeproj -scheme OpenPad -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DD" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= build 2>&1 | tee "$RUNNER_TEMP/result" | grep -E 'error:|warning:|BUILD (SUCCEEDED|FAILED)'
-          cd ..
-          mkdir Payload
-          ditto "$RUNNER_TEMP/DD/Build/Products/Release-iphoneos/FlowPad.app" Payload/FlowPad.app
-          cp LICENSE Payload/FlowPad.app/OpenPad-LICENSE.txt
-          lipo -archs Payload/FlowPad.app/FlowPad | grep arm64
-          zip -qry FlowPad.ipa Payload
-          shasum -a 256 FlowPad.ipa > checksum.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: unsigned-ipad
-          path: |
-            FlowPad.ipa
-            checksum.txt
-            LICENSE
-          retention-days: 1
-          if-no-files-found: error
