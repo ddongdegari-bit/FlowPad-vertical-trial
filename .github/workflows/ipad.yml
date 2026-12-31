@@ -1,4 +1,4 @@
-name: FlowPad 0.1.25 76 recovery checks
+name: FlowPad 0.1.25 77 menu checks
 on: [push]
 permissions:
   contents: read
@@ -13,7 +13,7 @@ jobs:
       - name: Verify source and test page layout
         run: |
           set -euo pipefail
-          echo 'b49dc00e61cbb34631f8a9b46af26e861d4367ed5f3e7368cd3a90fbe6f9d796  flowpad.zip' | shasum -a 256 -c -
+          echo '007377b01d68f2a2b34d53d4c021940b8844238539ecc62153e222ecfd9df685  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
           swift test -c release --package-path ios/OpenPadCore -Xswiftc -DLAB_CANDIDATE
 
@@ -50,7 +50,7 @@ jobs:
       - name: Prepare isolated simulation copy
         run: |
           set -euo pipefail
-          echo 'b49dc00e61cbb34631f8a9b46af26e861d4367ed5f3e7368cd3a90fbe6f9d796  flowpad.zip' | shasum -a 256 -c -
+          echo '007377b01d68f2a2b34d53d4c021940b8844238539ecc62153e222ecfd9df685  flowpad.zip' | shasum -a 256 -c -
           mkdir fp-simulation
           unzip -qo flowpad.zip -d fp-simulation
           cd fp-simulation
@@ -86,7 +86,7 @@ jobs:
           text=text.replace('checks=c.photoChecks(model)','checks=c.holdChecks(model)'+chr(10)+'        checks.merge(c.photoChecks(model)) { _,new in new }')
           anchor='checks.merge(await checkLocalSeat())'
           assert text.count(anchor)==1
-          text=text.replace(anchor,'checks.merge(recoverCopiesFromDisk()) { _,new in new }'+chr(10)+'        '+anchor)
+          text=text.replace(anchor,'checks.merge(checkRemoteMenu()) { _,new in new }; checks.merge(recoverCopiesFromDisk()) { _,new in new }'+chr(10)+'        '+anchor)
           text+=Path('../RecoveryDisk.swift').read_text(encoding='utf8')
           canvas.write_text(text,encoding='utf8')
           PY
@@ -262,7 +262,7 @@ jobs:
                   sleep 1
                   xcrun simctl io "$sim" screenshot "$RUNNER_TEMP/toolbar.png"
                   grep -E "^Local check failed" "$tmp/trial.out" || true
-                  python3 -c 'import json,sys; d=json.load(open(sys.argv[1]));print("Photo simulator",d);assert len(d)>=88 and all(d.values()) and all(d.get(k) for k in ["circleGrip","ellipseGrip","unknownRefusal","shapeMenu","sharedSeed","sharedRestore","sharedConflict","shapeHold","shapeSelect","shapeHeldDrag","shapeSwitch","shapeVertex","shapeStretch","shapeUndo","windowOffer","windowMarked","windowNext","windowOldDenied","windowReturn","largeEraser","smallEraser","rememberEraser","resetEraser","studentStarts","teacherStarts","onceOnly","pinnedSource","openPDF","openNotebook","openTypes","openInvalid","loopOnly","loopMove","transformButton","photoPickup","compactEraser","tlsSeat","tlsWrongCertificate","remoteBooks","reviewBoth","oldSnapshot","studentReopen","homeworkOrder","incompleteSafe","largeReceipt","recoveryDisk","recoveryDraft","recoveryIsolation","recoveryPortable","recoverySealed","reviewRetry","truncatedRefused","diskExchange","diskRestore"])' "$report"
+                  python3 -c 'import json,sys; d=json.load(open(sys.argv[1]));print("Photo simulator",d);assert len(d)>=88 and all(d.values()) and all(d.get(k) for k in ["circleGrip","ellipseGrip","unknownRefusal","shapeMenu","sharedSeed","sharedRestore","sharedConflict","shapeHold","shapeSelect","shapeHeldDrag","shapeSwitch","shapeVertex","shapeStretch","shapeUndo","windowOffer","windowMarked","windowNext","windowOldDenied","windowReturn","largeEraser","smallEraser","rememberEraser","resetEraser","studentStarts","teacherStarts","onceOnly","pinnedSource","openPDF","openNotebook","openTypes","openInvalid","loopOnly","loopMove","transformButton","photoPickup","compactEraser","tlsSeat","tlsWrongCertificate","remoteBooks","reviewBoth","oldSnapshot","studentReopen","homeworkOrder","incompleteSafe","largeReceipt","recoveryDisk","recoveryDraft","recoveryIsolation","recoveryPortable","recoverySealed","reviewRetry","truncatedRefused","diskExchange","diskRestore","menuSteady","menuMic","menuSound","menuReconnect"])' "$report"
                   exit 0
               fi
               sleep 1

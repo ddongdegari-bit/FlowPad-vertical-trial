@@ -136,3 +136,38 @@ extension SpeedTrial {
     }
 }
 #endif
+
+#if targetEnvironment(simulator)
+import Combine
+extension SpeedTrial {
+    @MainActor static func checkRemoteMenu() -> [String:Bool] {
+        let room=RoomBrowser()
+        var notifications=0
+        let subscription=room.objectWillChange.sink { _ in notifications+=1 }
+        defer { subscription.cancel() }
+        var state=["audio":"true","status":"ready","desk":"1","lobby":"room",
+                   "call":"0","play":"0","channel":"1"]
+        room.applyRemoteStatus(state)
+        let original=notifications
+        for _ in 0..<120 { room.applyRemoteStatus(state) }
+        let steady=original > 0 && notifications==original
+        state["audio"]="false"
+        room.applyRemoteStatus(state)
+        let mic=notifications==original+1 && room.webMuted==false && room.channelOpen
+        state["play"]="1"
+        state["status"]="sound"
+        room.applyRemoteStatus(state)
+        let sound=room.needsPlayback && room.roomStatus=="sound" && notifications==original+3
+        room.applyRemoteStatus(nil)
+        let cleared=room.webMuted==nil && !room.channelOpen && !room.needsPlayback &&
+            room.roomStatus.isEmpty && room.lobby.isEmpty && !room.nativeLobby
+        let offline=notifications
+        room.applyRemoteStatus(nil)
+        let quiet=notifications==offline
+        state["call"]="1"
+        room.applyRemoteStatus(state)
+        return ["menuSteady":steady,"menuMic":mic,"menuSound":sound,
+                "menuReconnect":cleared && quiet && room.canCall && room.channelOpen && room.nativeLobby && room.lobby=="room"]
+    }
+}
+#endif
