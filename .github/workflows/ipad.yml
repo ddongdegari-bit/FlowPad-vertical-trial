@@ -1,4 +1,4 @@
-name: FlowPad 0.1.25 Lab 73 ownership and shared editing checks
+name: FlowPad 0.1.25 Lab 74 recovery checks
 on: [push]
 permissions:
   contents: read
@@ -13,7 +13,7 @@ jobs:
       - name: Verify source and test page layout
         run: |
           set -euo pipefail
-          echo '82f0f7048299fb5d832d882f127d4ba665b44e1b43e1ca9311dff5441c968685  flowpad.zip' | shasum -a 256 -c -
+          echo '77265e2db28420abe3d41342e720773569e0e1b6eef0f4ca4d567ce173be0790  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
           swift test -c release --package-path ios/OpenPadCore -Xswiftc -DLAB_CANDIDATE
 
@@ -50,7 +50,7 @@ jobs:
       - name: Prepare isolated simulation copy
         run: |
           set -euo pipefail
-          echo '82f0f7048299fb5d832d882f127d4ba665b44e1b43e1ca9311dff5441c968685  flowpad.zip' | shasum -a 256 -c -
+          echo '77265e2db28420abe3d41342e720773569e0e1b6eef0f4ca4d567ce173be0790  flowpad.zip' | shasum -a 256 -c -
           mkdir fp-simulation
           unzip -qo flowpad.zip -d fp-simulation
           cd fp-simulation
