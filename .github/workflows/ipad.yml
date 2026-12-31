@@ -1,4 +1,4 @@
-name: FlowPad 0.1.25 78 compact palette core checks
+name: FlowPad 0.1.25 78 compact palette unsigned build
 on: [push]
 permissions:
   contents: read
@@ -10,11 +10,38 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - name: Verify source and test page layout
+      - name: Verify source tested in 657bf98
         run: |
           set -euo pipefail
           echo 'd8364c6e18776addc3783e39921282dfdac9b6a39ce3d250cb80c73b07703518  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
-          cp PaletteCost.swift ios/OpenPadCore/Tests/OpenPadCoreTests/
-          swift test -c release --package-path ios/OpenPadCore -Xswiftc -DLAB_CANDIDATE -Xswiftc -DPALETTE_CANDIDATE
+      - name: Prepare iPad project
+        run: |
+          set -euo pipefail
+          curl -fLsS --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o xcodegen.zip
+          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 -c -
+          unzip -qo xcodegen.zip -d "$RUNNER_TEMP"
+          export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH"
+          cd ios
+          xcodegen generate
+      - name: Build release IPA
+        run: |
+          set -euo pipefail
+          cd ios
+          xcodebuild -project OpenPad.xcodeproj -scheme OpenPad -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DD" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= build 2>&1 | tee "$RUNNER_TEMP/result" | grep -E 'error:|warning:|BUILD (SUCCEEDED|FAILED)'
+          cd ..
+          mkdir Payload
+          ditto "$RUNNER_TEMP/DD/Build/Products/Release-iphoneos/FlowPad.app" Payload/FlowPad.app
+          cp LICENSE Payload/FlowPad.app/OpenPad-LICENSE.txt
+          lipo -archs Payload/FlowPad.app/FlowPad | grep arm64
+          zip -qry FlowPad.ipa Payload
+          shasum -a 256 FlowPad.ipa > checksum.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-ipad
+          path: |
+            FlowPad.ipa
+            checksum.txt
+            LICENSE
+          retention-days: 1
+          if-no-files-found: error
