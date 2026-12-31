@@ -79,6 +79,58 @@ extension SpeedTrial {
                 guard left==right else {return result}
             }
             result["recoveryPortable"]=exported.pathExtension=="flowpad" && other.assetData(hash)==pdf
+            let bad=dir.appendingPathComponent("broken.flowpad")
+            let archive=try Data(contentsOf:exported)
+            try Data(archive.prefix(archive.count/2)).write(to:bad)
+            do { _=try PortableNote.read(bad,root:other.root);return result }
+            catch {result["truncatedRefused"]=true}
+
+            let room=trialID(), lesson=trialID(), start=Date()
+            let pending=BoardReviewRetry(saved:original,room:room,pages:[p.id])
+            let blocker=StudyArchive.folder(store)
+            guard !fm.fileExists(atPath:blocker.path) else {return result}
+            try Data([1]).write(to:blocker,options:.withoutOverwriting)
+            do {try pending.save(current:original,room:room,lesson:lesson,start:start,store:store);return result}
+            catch {try fm.removeItem(at:blocker)}
+            var changed=original
+            var homework=stroke("homework")
+            homework.z=3
+            changed.pages[p.id]?.strokes.append(homework)
+            changed.pages[p.id]?.t=24
+            for pair in [(changed,room),(original,trialID())] {
+                do {try pending.save(current:pair.0,room:pair.1,lesson:lesson,start:start,store:store);return result}
+                catch LedgerError.conflict {}
+            }
+            guard StudyArchive.records(store).isEmpty else {return result}
+            for _ in 0..<2 {
+                try pending.save(current:store.load(bookID),room:room,lesson:lesson,start:start,store:store)
+            }
+            let rows=StudyArchive.records(store)
+            guard rows.count==1,let row=rows.first else {return result}
+            result["reviewRetry"]=StudyArchive.snapshot(row,store:store)?.pages[p.id]?.strokes==p.strokes
+
+            // Exercise the production file paths on isolated local directories only.
+            let base=dir.appendingPathComponent("local-test")
+            try fm.createDirectory(at:base,withIntermediateDirectories:true)
+            let (sync,assets)=try DriveFiles.folders(base,.sync)
+            _=try DriveFiles.exchange(id:bookID,local:original,root:dir,dir:sync,assets:assets,files:[],kind:.sync,device:"one",verifyExisting:true)
+            let received=try DriveFiles.exchange(id:bookID,local:nil,root:other.root,dir:sync,assets:assets,files:[bookID+".one.json"],kind:.sync,device:"two",verifyExisting:true)
+            guard received==original else {return result}
+            _=try DriveFiles.exchange(id:bookID,local:changed,root:other.root,dir:sync,assets:assets,files:[],kind:.sync,device:"two",verifyExisting:true)
+            let updated=try DriveFiles.exchange(id:bookID,local:original,root:dir,dir:sync,assets:assets,files:[bookID+".two.json"],kind:.sync,device:"one",verifyExisting:true)
+            let repeatPull=try DriveFiles.exchange(id:bookID,local:updated,root:dir,dir:sync,assets:assets,files:[bookID+".two.json"],kind:.sync,device:"one",verifyExisting:true)
+            result["diskExchange"]=updated?.pages[p.id]?.strokes==changed.pages[p.id]?.strokes && repeatPull==nil
+            let (back,backAssets)=try DriveFiles.folders(base,.backup)
+            for _ in 0..<2 {
+                _=try DriveFiles.exchange(id:bookID,local:changed,root:other.root,dir:back,assets:backAssets,files:[],kind:.backup,device:"two",verifyExisting:true)
+            }
+            let names=try fm.contentsOfDirectory(atPath:back.path).filter{$0.hasSuffix(".json")}
+            guard names.count==1,let name=names.first else {return result}
+            let copy=try DriveFiles.restore(name,from:base,root:dir)
+            let finalBytes=try Data(contentsOf:sourceFile)
+            guard let newPage=copy.order.first,newPage != p.id,copy.id != bookID else {return result}
+            let oldSnapshot=StudyArchive.snapshot(row,store:store)
+            result["diskRestore"]=copy.pages[newPage]?.strokes==changed.pages[p.id]?.strokes && finalBytes==before && oldSnapshot?.pages[p.id]?.strokes==p.strokes
         } catch {print("Synthetic restore failed",type(of:error))}
         return result
     }
