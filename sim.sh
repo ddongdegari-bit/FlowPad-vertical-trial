@@ -1,5 +1,13 @@
 set -euo pipefail
 if [[ $1 == build ]]; then
+  python3 - <<'PY'
+from pathlib import Path
+src=Path('ios/OpenPadCore/Sources/OpenPadCore/Ink.swift').read_text()
+math=src[src.index('    public static let neutralPressure'):src.index('    // MARK: hit testing')]
+Path("pressureTrial.swift").write_text("enum Ink {\n"+math+"}\n"+Path("pressure.swift").read_text())
+PY
+  swiftc -O pressureTrial.swift -o "$RUNNER_TEMP/pressureTrial"
+  "$RUNNER_TEMP/pressureTrial"
   # Isolate the simulator project from the source used for the device archive.
   unzip -qo flowpad.zip 'ios/*' -d "$RUNNER_TEMP/rejoin"
   cd "$RUNNER_TEMP/rejoin/ios"
