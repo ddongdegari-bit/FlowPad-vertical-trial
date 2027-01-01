@@ -26,8 +26,15 @@ jobs:
           xcodegen generate
       - name: Check reconnect and pressure logic
         run: swift test --package-path ios/OpenPadCore --filter 'RejoinTests|InkTests.testPressure'
+      - name: Compile native simulator target
+        timeout-minutes: 12
+        run: bash sim.sh build
+      - name: Boot disposable iPad
+        timeout-minutes: 5
+        run: bash sim.sh boot
       - name: Verify loss and replay in simulator
-        run: bash sim.sh
+        timeout-minutes: 4
+        run: bash sim.sh run
       - name: Build release IPA
         run: |
           set -euo pipefail

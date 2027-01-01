@@ -1,9 +1,18 @@
 set -euo pipefail
 cd ios
-device=$(xcrun simctl list devices available -j | python3 -c 'import sys,json;print(next(x["udid"] for k,v in json.load(sys.stdin)["devices"].items() if "iOS" in k for x in v if "iPad" in x["name"]))')
-xcrun simctl boot "$device" || xcrun simctl bootstatus "$device" -b
-xcodebuild -project OpenPad.xcodeproj -scheme OpenPad -configuration Release -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/SD" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES build 2>&1 | tee "$RUNNER_TEMP/sim.log" | grep -E 'error:|BUILD (SUCCEEDED|FAILED)'
-xcrun simctl install "$device" "$RUNNER_TEMP/SD/Build/Products/Release-iphonesimulator/FlowPad.app"
+if [[ $1 == build ]]; then
+  xcodebuild -project OpenPad.xcodeproj -scheme OpenPad -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" -derivedDataPath "$RUNNER_TEMP/SD" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES build 2>&1 | tee "$RUNNER_TEMP/sim.log" | grep -E 'error:|BUILD (SUCCEEDED|FAILED)'
+  exit 0
+fi
+if [[ $1 == boot ]]; then
+  device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; rows=json.load(sys.stdin)["devices"];print(next(d["udid"] for key in sorted(rows,key=lambda k: "iOS-18" not in k) if "iOS-" in key for d in sorted(rows[key],key=lambda d:"13-inch" not in d["name"]) if "iPad" in d["name"]))')
+  echo "PAD_SIM=$device" >> "$GITHUB_ENV"
+  xcrun simctl bootstatus "$device" -b
+  exit 0
+fi
+device="$PAD_SIM"
+trap 'xcrun simctl shutdown "$device" || true' EXIT
+xcrun simctl install "$device" "$RUNNER_TEMP/SD/Build/Products/Debug-iphonesimulator/FlowPad.app"
 id=app.flowpad.vertical
 xcrun simctl launch "$device" "$id" -SpeedRejoin
 file="$(xcrun simctl get_app_container "$device" "$id" data)/Documents/rejoin.json"
