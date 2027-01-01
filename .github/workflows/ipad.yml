@@ -1,4 +1,4 @@
-name: FlowPad 0.1.25 84 finish receipt unsigned build
+name: FlowPad 0.1.25 85 column preview unsigned build
 on: [push]
 permissions:
   contents: read
@@ -13,7 +13,7 @@ jobs:
       - name: Verify reviewed client archive
         run: |
           set -euo pipefail
-          echo 'b4f883956080b8a9cd537a30494c2b4a7c6929d65842f13f2d46e0fa7df0a482  flowpad.zip' | shasum -a 256 -c -
+          echo '556e705b6591f2789d9026bd8210b5ccce39b792bd850c178adf9963a7e91b67  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
       - name: Prepare iPad project
         run: |
@@ -25,7 +25,7 @@ jobs:
           cd ios
           xcodegen generate
       - name: Check reconnect and pressure logic
-        run: swift test --package-path ios/OpenPadCore --filter 'BoardFinalizationTests|BoardPointerTests|BoardLibraryTests|RejoinTests|InkTests.testPressure'
+        run: swift test --package-path ios/OpenPadCore --filter 'ColumnPreviewTests|BoardFinalizationTests|BoardPointerTests|BoardLibraryTests|RejoinTests|InkTests.testPressure'
       - name: Compile native simulator target
         timeout-minutes: 12
         run: bash sim.sh build
