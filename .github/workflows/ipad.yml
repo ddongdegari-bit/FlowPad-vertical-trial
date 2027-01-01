@@ -1,4 +1,4 @@
-name: FlowPad 0.1.25 85 column preview unsigned build
+name: FlowPad 0.1.25 86 visible tiles unsigned build
 on: [push]
 permissions:
   contents: read
@@ -13,7 +13,7 @@ jobs:
       - name: Verify reviewed client archive
         run: |
           set -euo pipefail
-          echo '556e705b6591f2789d9026bd8210b5ccce39b792bd850c178adf9963a7e91b67  flowpad.zip' | shasum -a 256 -c -
+          echo '9e404cecedc30df7ecd732776a6145ee9acee1e4ec412ee602cbc1c3a4f90bb3  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
       - name: Prepare iPad project
         run: |
