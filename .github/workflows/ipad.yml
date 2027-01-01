@@ -1,4 +1,4 @@
-name: FlowPad 0.1.25 78 compact palette unsigned build
+name: FlowPad 0.1.25 80 guest PDF unsigned build
 on: [push]
 permissions:
   contents: read
@@ -13,7 +13,7 @@ jobs:
       - name: Verify source tested in 657bf98
         run: |
           set -euo pipefail
-          echo 'd8364c6e18776addc3783e39921282dfdac9b6a39ce3d250cb80c73b07703518  flowpad.zip' | shasum -a 256 -c -
+          echo '424ac36720bba72d5c0d8a416d0957ab76b54f227f72902cdce95d47ef111541  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
       - name: Prepare iPad project
         run: |
