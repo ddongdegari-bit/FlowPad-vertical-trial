@@ -1,6 +1,27 @@
 set -euo pipefail
-cd ios
 if [[ $1 == build ]]; then
+  # Isolate the simulator project from the source used for the device archive.
+  unzip -qo flowpad.zip 'ios/*' -d "$RUNNER_TEMP/rejoin"
+  cd "$RUNNER_TEMP/rejoin/ios"
+  python3 - <<'PY'
+from pathlib import Path
+p=Path("project.yml")
+y=p.read_text()
+y=y[:y.index("  OriginalCore:\n")]+y[y.index("  OpenPad:\n"):]
+for target in ["ReferencePad","PriorPad","PriorCore","OriginalCore"]:
+    y=y.replace("      - target: "+target+"\n","")
+p.write_text(y)
+p=Path("OpenPad/App/OpenPadApp.swift")
+s=p.read_text()
+s=s[s.index("import SwiftUI"):s.index('            if ProcessInfo.processInfo.arguments.contains("-SpeedRef")')]+s[s.index("            else { RootView()"):].replace("            else { RootView()", "            Group { RootView()",1)
+p.write_text(s)
+# The simulator SDK lacks Metal presentation timestamps.
+p=Path("OpenPad/Ink/MetalPenView.swift")
+s=p.read_text()
+s=s[:s.index("        let stamp = sampleTime ?? CACurrentMediaTime()")]+s[s.index("        cmd.addCompletedHandler"):]
+p.write_text(s.replace("let ms = (command.gpuEndTime-command.gpuStartTime)*1000","let ms:Double = 0"))
+PY
+  "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
   xcodebuild -project OpenPad.xcodeproj -scheme OpenPad -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" -derivedDataPath "$RUNNER_TEMP/SD" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES build 2>&1 | tee "$RUNNER_TEMP/sim.log" | grep -E 'error:|BUILD (SUCCEEDED|FAILED)'
   exit 0
 fi
