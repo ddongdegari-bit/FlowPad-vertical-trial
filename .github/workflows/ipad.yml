@@ -13,7 +13,7 @@ jobs:
       - name: Verify reviewed client archive
         run: |
           set -euo pipefail
-          echo 'fae90deca738f0745c7f7bcbf931d93fa8351ec7c689427eca6be08e088d452b  flowpad.zip' | shasum -a 256 -c -
+          echo '48105e5549808943e2b6b5b00cc4f01f3da13b0cc42abef613eac661cd56ad02  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
       - name: Prepare iPad project
         run: |
