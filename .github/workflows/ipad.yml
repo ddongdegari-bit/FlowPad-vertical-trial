@@ -1,4 +1,4 @@
-name: FlowPad 0.1.25 87 page edges unsigned build
+name: FlowPad 0.1.25 88 scrolling ahead unsigned build
 on: [push]
 permissions:
   contents: read
@@ -13,7 +13,7 @@ jobs:
       - name: Verify reviewed client archive
         run: |
           set -euo pipefail
-          echo 'f987291658925a05ef9100e05142e82dbd60f0257c9d529c324b61392fa01c40  flowpad.zip' | shasum -a 256 -c -
+          echo 'f36e3dcae30eac14aa8247c446fb295c36cce721c24e8607bd50be2a80900ad5  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
       - name: Prepare iPad project
         run: |

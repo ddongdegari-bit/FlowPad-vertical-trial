@@ -47,7 +47,7 @@ xcrun simctl launch "$device" "$id" -SpeedRejoin
 file="$(xcrun simctl get_app_container "$device" "$id" data)/Documents/rejoin.json"
 for n in $(seq 1 100); do
   if [ -f "$file" ]; then
-    python3 -c 'import json,sys;r=json.load(open(sys.argv[1]));print(r);assert len(r)==17 and r["paperEdges87"] and all(r.values())' "$file"
+    python3 -c 'import json,sys;r=json.load(open(sys.argv[1]));print(r);assert len(r)==18 and r["paperAhead88"] and r["paperEdges87"] and all(r.values())' "$file"
     exit
   fi
   sleep 1
