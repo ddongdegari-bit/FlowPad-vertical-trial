@@ -1,4 +1,4 @@
-name: FlowPad 0.1.25 89 preview PDF reuse unsigned build
+name: FlowPad 0.1.25 90 PDF wide rows unsigned build
 on: [push]
 permissions:
   contents: read
@@ -13,7 +13,7 @@ jobs:
       - name: Verify reviewed client archive
         run: |
           set -euo pipefail
-          echo 'c0c9d31107809259da1bd654f62334dc47a9f647744ed6c1e66932e439a71687  flowpad.zip' | shasum -a 256 -c -
+          echo 'fae90deca738f0745c7f7bcbf931d93fa8351ec7c689427eca6be08e088d452b  flowpad.zip' | shasum -a 256 -c -
           unzip -qo flowpad.zip
       - name: Prepare iPad project
         run: |
